@@ -85,8 +85,10 @@ def load_data(path=DEFAULT_PATH):
     Empty fields become NA. Raises ValueError if the header does not match the
     documented 36 columns, so a wrong or changed file is caught early.
     """
+    # low_memory=False parses the file in one pass; chunked parsing merges category
+    # columns chunk by chunk, which some pandas 3 versions reject.
     df = pd.read_csv(path, dtype=_dtype_map(), encoding="utf-8", keep_default_na=False,
-                     na_values=[""])
+                     na_values=[""], low_memory=False)
     if list(df.columns) != EXPECTED_COLUMNS:
         missing = set(EXPECTED_COLUMNS) - set(df.columns)
         extra = set(df.columns) - set(EXPECTED_COLUMNS)

@@ -1,46 +1,96 @@
-"""Base class for a view with one trace of plants, linked through the shared selection."""
+"""Base class for a linked view: a card with a title, optional controls and one graph.
 
-from dash import Patch, dcc, html
+A view never keeps state between callbacks. Each callback gets the filter dict,
+the view's own control values and the shared selection, and recomputes what it
+needs from the data (filtering 35k rows takes a few ms), so several browser tabs
+do not interfere.
 
-from ..data import KEY
+Subclasses implement:
+  build(df, ctrl, selection) -> go.Figure   full figure, highlight already applied
+  highlight(df, ctrl, selection) -> Patch   only the highlight changes (D8)
+  ids_from_event(prop, data, df, ctrl)      plant ids for a graph event, None for
+                                            "the user cleared the selection here",
+                                            or dash.no_update to ignore the event
+and may override:
+  events         graph properties that write the selection
+  control_specs  list of (component id, property, default) for the view's controls
+  make_controls  the control components shown above the graph
+df is always the filtered data (data.apply_filters), ctrl a dict {component id: value}.
+"""
+
+from dash import dcc, html, no_update
+
+from ..config import FUEL_COLORS
+from ..data import FUEL_GROUPS, KEY
+from ..selection import ids_from_selected_data
+
+GRAPH_CONFIG = {"displaylogo": False, "modeBarButtonsToRemove": ["autoScale2d", "toImage"]}
 
 
-class LinkedView(html.Div):
-    """A card with a title and one dcc.Graph whose single trace shows plants.
+class View(html.Div):
+    events = ("selectedData",)
+    control_specs = ()
+    remove_buttons = ()  # extra Plotly modebar buttons to hide, e.g. "lasso2d"
 
-    Subclasses implement build_figure(df) and must give the trace customdata=df[KEY].
-    The figure is built once; afterwards only the highlighting changes, sent as a
-    dash.Patch so the browser receives the changed indices, not all points again.
-    """
-
-    def __init__(self, name, df):
-        self.graph_id = name.lower().replace(" ", "-")
-        self.df = df.reset_index(drop=True)
-        # Plant id -> position of its point in the trace, to turn ids into selectedpoints.
-        self.position = {pid: i for i, pid in enumerate(self.df[KEY])}
-        self.figure = self.build_figure(self.df)
+    def __init__(self, title, graph_id, default_df):
+        self.title = title
+        self.graph_id = graph_id
+        ctrl = {cid: default for cid, _prop, default in self.control_specs}
+        figure = self.build(default_df, ctrl, None)
         super().__init__(
             className="graph_card",
-            children=[html.H6(name), dcc.Graph(id=self.graph_id, figure=self.figure)],
+            children=[
+                html.Div(className="card-header",
+                         children=[html.H6(title), html.Div(className="card-controls",
+                                                            children=self.make_controls())]),
+                dcc.Graph(id=graph_id, figure=figure,
+                          config={**GRAPH_CONFIG, "modeBarButtonsToRemove":
+                                  GRAPH_CONFIG["modeBarButtonsToRemove"] + list(self.remove_buttons)},
+                          className="card-graph"),
+            ],
         )
 
-    def build_figure(self, df):
+    # -- to implement -------------------------------------------------------
+    def make_controls(self):
+        return []
+
+    def register_callbacks(self, app):
+        """Callbacks among the view's own controls, if any."""
+
+    def build(self, df, ctrl, selection):
         raise NotImplementedError
 
-    def highlight(self, selection):
-        """Patch that highlights the selected plants in this view.
+    def highlight(self, df, ctrl, selection):
+        raise NotImplementedError
 
-        selection: None, or {"source": graph id, "ids": [plant ids]} (see selection.py).
-        Plants this view does not show (e.g. dropped for missing values) are ignored.
+    def ids_from_event(self, prop, data, df, ctrl):
+        """Default: a brush or lasso over marks that carry the plant id as customdata."""
+        if prop == "selectedData":
+            return ids_from_selected_data(data)
+        return no_update
+
+    # -- helpers ------------------------------------------------------------
+    @staticmethod
+    def add_fuel_legend(fig, trace_cls, **empty):
+        """Legend-only traces in the fixed fuel colours, added after all data traces.
+
+        The data traces turn grey while a selection exists, and a legend drawn from
+        them would turn grey too; these empty traces keep the key readable.
         """
-        patch = Patch()
+        for group in FUEL_GROUPS:
+            fig.add_trace(trace_cls(**empty, mode="markers", name=group, hoverinfo="skip",
+                                    marker=dict(color=FUEL_COLORS[group], size=9)))
+
+    @staticmethod
+    def selected_mask(df, selection):
+        """Boolean Series: which rows of df are in the selection (all False if none)."""
         if selection is None:
-            patch["data"][0]["selectedpoints"] = None  # no selection: every mark normal
+            return df[KEY].isin(())
+        return df[KEY].isin(selection["ids"])
+
+    def clear_other_brush(self, patch, selection):
+        """Remove a brush rectangle here that no longer matches the selection: after a
+        selection in another view, or after a click in this view."""
+        if (selection is None or selection["source"] != self.graph_id
+                or selection.get("kind") == "click"):
             patch["layout"]["selections"] = []
-            return patch
-        positions = [self.position[pid] for pid in selection["ids"] if pid in self.position]
-        patch["data"][0]["selectedpoints"] = positions
-        if selection["source"] != self.graph_id:
-            # A brush in another view replaces any old brush rectangle here.
-            patch["layout"]["selections"] = []
-        return patch
