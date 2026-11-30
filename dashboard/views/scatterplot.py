@@ -1,9 +1,10 @@
 """Scatterplot with selectable axes (T5, D18).
 
 X and Y are chosen from dropdowns over the quantitative attributes (A3 ex. 2b, 2c),
-each with its own log toggle. Colour = fuel group, marker shape = whether
-generation 2017 was reported or estimated (circle vs x), so measurement and model
-output are never mixed unmarked (D6). Plants that cannot be drawn (missing value,
+each with its own log toggle. Colour = fuel group. When an axis shows an attribute
+that mixes reported and estimated generation (data.MIXED_SOURCE), marker shape says
+which one each plant has (circle vs x), so measurement and model output are never
+mixed unmarked (D6, D30); otherwise all markers are circles. Plants that cannot be drawn (missing value,
 or zero/negative on a log axis) are counted on the plot (D7).
 
 Trace layout (fixed, so patches can address traces by index):
@@ -18,7 +19,7 @@ from dash import Input, Output, Patch, State, ctx, dcc, html
 
 from ..config import (CONTEXT_COLOR, CONTEXT_OPACITY, FUEL_COLORS, OUTLINE_COLOR,
                       OUTLINE_WIDTH, SOURCE_SYMBOL)
-from ..data import FUEL_GROUPS, KEY, LOG_BY_DEFAULT, QUANT_ATTRIBUTES
+from ..data import FUEL_GROUPS, KEY, LOG_BY_DEFAULT, MIXED_SOURCE, QUANT_ATTRIBUTES
 from .base import View
 
 X_ID, Y_ID, LOG_ID = "scatter-x", "scatter-y", "scatter-log"
@@ -42,7 +43,14 @@ def _drawable(df, x, y, log):
     return df[ok]
 
 
-def _symbols(sub):
+def _mixed(x, y):
+    """True if an axis shows an attribute that mixes reported and estimated values."""
+    return x in MIXED_SOURCE or y in MIXED_SOURCE
+
+
+def _symbols(sub, mixed):
+    if not mixed:
+        return SOURCE_SYMBOL["reported"]
     src = sub["generation_2017_source"]
     return np.select([src == "reported", src == "estimated"],
                      [SOURCE_SYMBOL["reported"], SOURCE_SYMBOL["estimated"]],
@@ -79,6 +87,7 @@ class Scatterplot(View):
     def build(self, df, ctrl, selection):
         x, y, log = ctrl[X_ID], ctrl[Y_ID], ctrl[LOG_ID] or []
         hover = _hover(x, y)
+        mixed = _mixed(x, y)
         x_label, y_label = QUANT_ATTRIBUTES[x], QUANT_ATTRIBUTES[y]
         x, y = PLOT_COLUMN.get(x, x), PLOT_COLUMN.get(y, y)
         shown = _drawable(df, x, y, log)
@@ -91,7 +100,7 @@ class Scatterplot(View):
                 x=sub[x], y=sub[y], customdata=sub[KEY], text=sub["name"],
                 mode="markers", name=group, showlegend=False,
                 marker=dict(size=MARKER_SIZE, color=FUEL_COLORS[group], opacity=0.7,
-                            symbol=SOURCE_SYMBOL[src]),
+                            symbol=SOURCE_SYMBOL[src] if mixed else SOURCE_SYMBOL["reported"]),
                 hovertemplate=hover,
             ))
         fig.add_trace(go.Scattergl(
@@ -104,7 +113,7 @@ class Scatterplot(View):
         n_hidden = len(df) - len(shown)
         reason = "missing" + (" or imputed year" if "commissioning_year_raw" in (x, y) else "")
         note = (f"{n_hidden:,} plants not drawn ({reason}, or ≤ 0 on a log axis)"
-                " · ● reported  ✕ estimated generation")
+                + (" · ● reported  ✕ estimated generation" if mixed else ""))
         fig.update_layout(
             dragmode="select",
             margin=dict(l=55, r=10, t=10, b=58),
@@ -118,18 +127,19 @@ class Scatterplot(View):
         )
         fig.update_xaxes(gridcolor="#eee", zeroline=False)
         fig.update_yaxes(gridcolor="#eee", zeroline=False)
-        self._apply(fig, shown, x, y, selection, as_patch=False)
+        self._apply(fig, shown, x, y, selection, mixed)
         return fig
 
     def highlight(self, df, ctrl, selection):
         x, y, log = ctrl[X_ID], ctrl[Y_ID], ctrl[LOG_ID] or []
+        mixed = _mixed(x, y)
         x, y = PLOT_COLUMN.get(x, x), PLOT_COLUMN.get(y, y)
         patch = Patch()
-        self._apply(patch, _drawable(df, x, y, log), x, y, selection, as_patch=True)
+        self._apply(patch, _drawable(df, x, y, log), x, y, selection, mixed)
         self.clear_other_brush(patch, selection)
         return patch
 
-    def _apply(self, fig, shown, x, y, selection, as_patch):
+    def _apply(self, fig, shown, x, y, selection, mixed):
         """Set dimming and the overlay; fig is a go.Figure or a Patch (same indexing)."""
         data = fig["data"]
         for i, (group, _src) in enumerate(BASE_TRACES):
@@ -142,7 +152,7 @@ class Scatterplot(View):
         data[OVERLAY]["customdata"] = sub[KEY].tolist()
         data[OVERLAY]["text"] = sub["name"].tolist()
         data[OVERLAY]["marker"]["color"] = [FUEL_COLORS[g] for g in sub["fuel_group"]]
-        data[OVERLAY]["marker"]["symbol"] = _symbols(sub)
+        data[OVERLAY]["marker"]["symbol"] = _symbols(sub, mixed)
         data[OVERLAY]["selectedpoints"] = None
 
 

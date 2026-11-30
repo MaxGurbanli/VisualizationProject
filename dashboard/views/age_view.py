@@ -7,7 +7,8 @@ fuel's capacity; or number of plants. Each row has its own y scale (Renewable ha
 24,794 plants, Nuclear 195), so rows compare shapes, not heights.
 
 Imputed years (median per primary fuel, D10) are hidden by default: they stack
-half the plants on 14 values and would show spikes the data does not have.
+half the plants on 14 fuel medians (12 distinct years) and would show spikes
+the data does not have.
 
 Counts are binned on the server (5-year bins), so a highlight patch sends a few
 dozen numbers per row, not the years of every plant.

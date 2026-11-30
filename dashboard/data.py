@@ -45,6 +45,10 @@ QUANT_ATTRIBUTES = {
     "estimated_generation_gwh_2017": "Generation 2017, estimated (GWh)",
     "capacity_factor_2017": "Capacity factor 2017",
 }
+# Attributes that mix reported and estimated values (generation_2017_best and what is
+# derived from it). Only when an axis shows one of these does the scatterplot mark the
+# source by shape (D6, D30); the other attributes are a single source or none.
+MIXED_SOURCE = {"generation_2017_best", "capacity_factor_2017"}
 # Attributes whose default scale is logarithmic (skewed, D7).
 LOG_BY_DEFAULT = {"capacity_mw", "generation_2017_best", "generation_gwh_2017",
                   "estimated_generation_gwh_2017"}
