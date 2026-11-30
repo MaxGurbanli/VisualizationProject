@@ -12,29 +12,13 @@ venv\Scripts\activate          (Windows)
 source venv/bin/activate       (macOS/Linux)
 pip install -r requirements.txt
 ```
-
-## Assignment 1, Exercise 1 (c), (d), (f)
-
-```
-python assignment1.py            prints the analysis, writes CSV tables to output/a1/
-python assignment1.py --plots    also writes one HTML chart per attribute to output/a1/plots/
-```
-
-| Part | Code | Output in `output/a1/` |
-|---|---|---|
-| (c) parsing | `powerplants/parsing.py`: `load_data()`, `get_value(df, row, column)` | printed |
-| (d) distributions and frequencies | `powerplants/distribution.py`: `frequencies()`, `numeric_summary()`, `distribution_report()`, `plot_distributions()` | `attribute_overview.csv`, `numeric_summary.csv`, `frequencies/`, `histograms/`, `plots/` |
-| (f) missing values and errors | `powerplants/missing.py`: `missing_per_attribute()`, `missing_per_entry()`, `missing_by_group()`, `find_errors()` | `missing_*.csv`, `errors_summary.csv`, `errors/` |
-
-`output/` is generated and not committed.
-
 ## Dashboard (interim version)
 
 ```
 python app.py                    then open http://127.0.0.1:8050 in a browser
 ```
 
-The first load reads the CSV once (about 1 s). Layout: input panel left, four linked views in the centre, details of the current selection right. The design choices and their justification are in the group's design decision log (D9-D18 and later); this README only says what the code does.
+The first load reads the CSV once (about 1 s). Layout: input panel left, four linked views in the centre, details of the current selection right.
 
 | View | Idiom | Attributes | Task | Writes the selection by |
 |---|---|---|---|---|
