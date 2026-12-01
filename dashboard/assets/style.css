@@ -166,3 +166,21 @@ table.facts td {
 .fuel-checklist label {
     white-space: nowrap;
 }
+
+/* Map: base map and selection overlay stacked in one box (views/plant_map.py). */
+.map-stack {
+    position: relative;
+}
+
+.map-stack > .map-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+/* The overlay only draws; brushing, clicks and hover go to the base map below. */
+.map-overlay,
+.map-overlay * {
+    pointer-events: none !important;
+}

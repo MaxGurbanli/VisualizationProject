@@ -31,6 +31,7 @@ class View(html.Div):
     events = ("selectedData",)
     control_specs = ()
     remove_buttons = ()  # extra Plotly modebar buttons to hide, e.g. "lasso2d"
+    highlights = True  # False: highlight() is never called (the view shows the selection itself)
 
     def __init__(self, title, graph_id, default_df):
         self.title = title
@@ -43,12 +44,18 @@ class View(html.Div):
                 html.Div(className="card-header",
                          children=[html.H6(title), html.Div(className="card-controls",
                                                             children=self.make_controls())]),
-                dcc.Graph(id=graph_id, figure=figure,
-                          config={**GRAPH_CONFIG, "modeBarButtonsToRemove":
-                                  GRAPH_CONFIG["modeBarButtonsToRemove"] + list(self.remove_buttons)},
-                          className="card-graph"),
+                self.make_graph(figure),
             ],
         )
+
+    def make_graph(self, figure):
+        """The graph component of the card; a view may wrap it (the map adds a layer)."""
+        return dcc.Graph(id=self.graph_id, figure=figure, config=self.graph_config(),
+                         className="card-graph")
+
+    def graph_config(self):
+        return {**GRAPH_CONFIG, "modeBarButtonsToRemove":
+                GRAPH_CONFIG["modeBarButtonsToRemove"] + list(self.remove_buttons)}
 
     # -- to implement -------------------------------------------------------
     def make_controls(self):
@@ -88,9 +95,13 @@ class View(html.Div):
             return df[KEY].isin(())
         return df[KEY].isin(selection["ids"])
 
+    def brush_outdated(self, selection):
+        """True if a brush rectangle in this view no longer matches the selection: after
+        a selection in another view, or after a click in this view."""
+        return (selection is None or selection["source"] != self.graph_id
+                or selection.get("kind") == "click")
+
     def clear_other_brush(self, patch, selection):
-        """Remove a brush rectangle here that no longer matches the selection: after a
-        selection in another view, or after a click in this view."""
-        if (selection is None or selection["source"] != self.graph_id
-                or selection.get("kind") == "click"):
+        """Remove a brush rectangle here that no longer matches the selection."""
+        if self.brush_outdated(selection):
             patch["layout"]["selections"] = []

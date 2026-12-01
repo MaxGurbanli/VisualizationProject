@@ -42,10 +42,42 @@ def built_store_id(view):
     return f"{view.graph_id}-built"
 
 
+def brushed_store_id(view):
+    return f"{view.graph_id}-brushed"
+
+
 def make_store(views):
     """The stores; put them once anywhere in the layout."""
-    return [dcc.Store(id=STORE_ID, data=None)] + [
-        dcc.Store(id=built_store_id(v), data=0) for v in views]
+    return ([dcc.Store(id=STORE_ID, data=None)]
+            + [dcc.Store(id=built_store_id(v), data=0) for v in views]
+            + [dcc.Store(id=brushed_store_id(v)) for v in views if "selectedData" in v.events])
+
+
+# A brush event reduced in the browser to what the server reads from it: the
+# distinct plant ids (customdata) and the brushed range. Plotly's selectedData has
+# coordinates, text and indices for every point (2.3 MB for a 12k-plant brush on the
+# map), and the selection callback would upload it on every trigger.
+_COMPACT_SELECTED_DATA = """function (data) {
+    if (!data) { return null; }
+    var seen = {}, points = [], other = false;
+    (data.points || []).forEach(function (p) {
+        var c = p.customdata;
+        if (typeof c === "string") {
+            if (!seen[c]) { seen[c] = true; points.push({customdata: c}); }
+        } else if (!other) {
+            other = true;  // a non-plant mark (e.g. a bar): one is enough to say "not empty"
+            points.push({customdata: c === undefined ? null : c});
+        }
+    });
+    return {points: points, range: data.range || null};
+}"""
+
+
+def _event_input(view, prop):
+    """The input a view event reaches the selection callback through."""
+    if prop == "selectedData":
+        return Input(brushed_store_id(view), "data")
+    return Input(view.graph_id, prop)
 
 
 def ids_from_selected_data(selected_data):
@@ -72,6 +104,9 @@ def register_callbacks(app, views, timing_log=None):
     """
     event_inputs = [(v, prop) for v in views for prop in v.events]
     n_events = len(event_inputs)
+    inputs = [_event_input(v, prop) for v, prop in event_inputs]
+    event_of = {f"{i.component_id}.{i.component_property}": (v, prop)
+                for i, (v, prop) in zip(inputs, event_inputs)}
     control_states = [s for v in views for s in _control_states(v)]
     by_id = {v.graph_id: v for v in views}
     control_slice, start = {}, 0
@@ -81,7 +116,7 @@ def register_callbacks(app, views, timing_log=None):
 
     @app.callback(
         Output(STORE_ID, "data"),
-        [Input(v.graph_id, prop) for v, prop in event_inputs] + [Input(RESET_ID, "n_clicks")],
+        inputs + [Input(RESET_ID, "n_clicks")],
         [State(FILTER_STORE_ID, "data"), State(STORE_ID, "data")]
         + [State(built_store_id(v), "data") for v in views] + control_states,
         prevent_initial_call=True,
@@ -99,8 +134,10 @@ def register_callbacks(app, views, timing_log=None):
         triggered = sorted(ctx.triggered_prop_ids, key=lambda k: not k.endswith("clickData"))
         df = None
         for key in triggered:
-            graph_id, prop = key.rsplit(".", 1)
-            view = by_id[graph_id]
+            if key not in event_of:
+                continue
+            view, prop = event_of[key]
+            graph_id = view.graph_id
             ctrl = _control_dict(view, control_values[control_slice[graph_id]])
             if df is None:
                 df = filtered_data(filters)
@@ -134,6 +171,11 @@ def register_callbacks(app, views, timing_log=None):
         return no_update
 
     for view in views:
+        if "selectedData" in view.events:
+            app.clientside_callback(_COMPACT_SELECTED_DATA,
+                                    Output(brushed_store_id(view), "data"),
+                                    Input(view.graph_id, "selectedData"),
+                                    prevent_initial_call=True)
         _register_figure(app, view, timing_log)
         view.register_callbacks(app)
 
@@ -144,11 +186,14 @@ def _register_figure(app, view, timing_log):
         Output(view.graph_id, "figure"),
         Output(built_store_id(view), "data"),
         Input(FILTER_STORE_ID, "data"),
-        Input(STORE_ID, "data"),
         [Input(cid, prop) for cid, prop, _d in view.control_specs],
+        # A view that shows the selection some other way (the map's overlay) only
+        # reads it on a rebuild, so a selection change does not call the server.
+        Input(STORE_ID, "data") if view.highlights else State(STORE_ID, "data"),
         prevent_initial_call=True,
     )
-    def update_figure(filters, selection, *control_values):
+    def update_figure(filters, *rest):
+        *control_values, selection = rest
         start = time.perf_counter()
         df = filtered_data(filters)
         ctrl = _control_dict(view, control_values)
