@@ -8,7 +8,7 @@ fuel's capacity; or number of plants. Each row has its own y scale (Renewable ha
 
 Half the plants have no commissioning year and are not imputed (D10). They
 cannot sit on the year axis, so each row states its unknown-year part as text at
-the top left, where the early-year bars are low ("year unknown: 40% of MW"), and,
+the top left, where the early-year bars are low ("year unknown: 40% of capacity"), and,
 while a selection exists, how much of the selection has no year. A bar for them
 would set the row's y scale and flatten the histogram whose shape the row is for.
 
@@ -47,19 +47,23 @@ def _total(sub, measure):
 
 def _unknown_text(group_df, measure, selected):
     """Label for one row: the part of the row's plants (or of the selection) without a year."""
-    unit = "MW" if measure == "mw" else "plants"
+    what = "capacity" if measure == "mw" else "plants"
+
+    def amount(sub):
+        v = _total(sub, measure)
+        return f"{v:,.0f} MW" if measure == "mw" else f"{v:,.0f} plants"
+
     unknown = group_df[~group_df["year_known"]]
     if selected is not None:
         sel_all = group_df[selected.loc[group_df.index]]
         sel_unknown = sel_all[~sel_all["year_known"]]
         if len(sel_all) == 0:
             return ""
-        return f"selected, year unknown: {_total(sel_unknown, measure):,.0f} of {_total(sel_all, measure):,.0f} {unit}"
+        return f"selected, year unknown: {amount(sel_unknown)} of {amount(sel_all)}"
     total = _total(group_df, measure)
     if total == 0:
         return ""
-    part = _total(unknown, measure)
-    return f"year unknown: {100 * part / total:.0f}% of {unit} ({part:,.0f})"
+    return f"year unknown: {100 * _total(unknown, measure) / total:.0f}% of {what} ({amount(unknown)})"
 
 
 def _binned(sub, measure):
