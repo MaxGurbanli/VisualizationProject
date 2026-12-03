@@ -14,7 +14,6 @@ FUEL_ID = "filter-fuel"
 COUNTRY_ID = "filter-country"
 YEAR_ID = "filter-year"
 CAPACITY_ID = "filter-capacity"
-IMPUTED_ID = "filter-imputed"
 
 
 def make_store():
@@ -28,14 +27,12 @@ def register_callbacks(app):
         Input(COUNTRY_ID, "value"),
         Input(YEAR_ID, "value"),
         Input(CAPACITY_ID, "value"),
-        Input(IMPUTED_ID, "value"),
         prevent_initial_call=True,
     )
-    def update_filters(fuels, countries, years, capacity, imputed):
+    def update_filters(fuels, countries, years, capacity):
         return {
             "fuel_groups": fuels or [],
             "countries": countries or [],
             "year_range": years,
             "log_capacity_range": capacity,
-            "include_imputed": bool(imputed),
         }

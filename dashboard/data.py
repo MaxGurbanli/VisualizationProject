@@ -8,8 +8,9 @@ prepare() adds the derived attributes (design decisions D9, D10):
   with generation_2017_source = "reported" / "estimated" / missing
 - capacity_factor_2017 = generation_2017_best / (capacity_mw * 8.76), with
   cf_above_max where it exceeds 1 (more than the physical maximum)
-- commissioning_year: missing values filled with the median per primary fuel,
-  year_imputed flags them, commissioning_year_raw keeps the original
+- year_known: whether the plant reports a commissioning year. Missing years are
+  not imputed (D10, revised 3 Dec): half the plants have none, mostly outside the
+  USA, so a fuel median would be a US-based guess. Views show them as "year unknown".
 - renewable_share: renewable MW / total MW of the plant's country (all plants)
 """
 
@@ -77,10 +78,7 @@ def prepare(df):
     df["capacity_factor_2017"] = df["generation_2017_best"] / (df["capacity_mw"] * 8.76)
     df["cf_above_max"] = df["capacity_factor_2017"] > 1
 
-    df["commissioning_year_raw"] = df["commissioning_year"]
-    median_year = df.groupby("primary_fuel", observed=True)["commissioning_year"].transform("median")
-    df["year_imputed"] = df["commissioning_year"].isna() & median_year.notna()
-    df["commissioning_year"] = df["commissioning_year"].fillna(median_year)
+    df["year_known"] = df["commissioning_year"].notna()
 
     countries = country_table_from(df)
     df["renewable_share"] = df["country"].astype(str).map(countries.set_index("country")["renewable_share"])
@@ -117,18 +115,15 @@ DEFAULT_FILTERS = {
     "countries": [],
     "year_range": [YEAR_MIN, YEAR_MAX],
     "log_capacity_range": [LOG_CAP_MIN, LOG_CAP_MAX],
-    "include_imputed": True,
 }
 
 
 def apply_filters(df, filters):
     """Rows of df that pass the input-panel filters (D12: only the input panel filters).
 
-    filters: dict like DEFAULT_FILTERS, or None for no filtering. The year slider
-    filters on the reported commissioning year only: plants whose year is missing
-    or imputed (a fuel median, D10) are kept only while the slider spans the full
-    range, since nothing is known about their real year. include_imputed=False
-    drops the plants with an imputed year altogether.
+    filters: dict like DEFAULT_FILTERS, or None for no filtering. Plants without a
+    commissioning year (D10) are kept only while the year slider spans the full
+    range, since nothing is known about their year (D22).
     """
     if not filters:
         return df
@@ -137,7 +132,7 @@ def apply_filters(df, filters):
     if countries:
         mask &= df["country_long"].isin(countries)
     lo, hi = filters.get("year_range") or [YEAR_MIN, YEAR_MAX]
-    year = df["commissioning_year_raw"]
+    year = df["commissioning_year"]
     # Slider ends mean "no bound" (some fractional years sit just above 2020).
     in_range = ((year >= lo) | (lo <= YEAR_MIN)) & ((year <= hi) | (hi >= YEAR_MAX))
     if not (lo <= YEAR_MIN and hi >= YEAR_MAX):
@@ -145,8 +140,6 @@ def apply_filters(df, filters):
     mask &= in_range
     cap_lo, cap_hi = filters.get("log_capacity_range") or [LOG_CAP_MIN, LOG_CAP_MAX]
     mask &= df["capacity_mw"].between(10 ** cap_lo, 10 ** cap_hi)
-    if not filters.get("include_imputed", True):
-        mask &= ~df["year_imputed"]
     return df[mask]
 
 

@@ -32,9 +32,7 @@ def _row(label, value):
 
 
 def _one_plant(p):
-    year = _fmt(p["commissioning_year"], digits=0).replace(",", "")
-    if p["year_imputed"]:
-        year += " (imputed: median of its fuel)"
+    year = _fmt(p["commissioning_year"], digits=0).replace(",", "") if p["year_known"] else "unknown"
     src = p["generation_2017_source"]
     gen = _fmt(p["generation_2017_best"], " GWh") + (f" ({src})" if isinstance(src, str) else "")
     cf = _fmt(p["capacity_factor_2017"], digits=2)

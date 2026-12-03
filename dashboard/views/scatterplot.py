@@ -28,9 +28,6 @@ SOURCES = ("reported", "estimated", None)
 BASE_TRACES = [(g, src) for g in FUEL_GROUPS for src in SOURCES]
 OVERLAY = len(BASE_TRACES)
 MARKER_SIZE = 5
-# Column actually plotted per attribute: commissioning year uses only reported years,
-# since imputed years (fuel medians) would draw false vertical stripes (D10).
-PLOT_COLUMN = {"commissioning_year": "commissioning_year_raw"}
 NOTE_STYLE = "font-size:11px;color:#555"
 
 
@@ -89,7 +86,6 @@ class Scatterplot(View):
         hover = _hover(x, y)
         mixed = _mixed(x, y)
         x_label, y_label = QUANT_ATTRIBUTES[x], QUANT_ATTRIBUTES[y]
-        x, y = PLOT_COLUMN.get(x, x), PLOT_COLUMN.get(y, y)
         shown = _drawable(df, x, y, log)
         fig = go.Figure()
         source = shown["generation_2017_source"]
@@ -111,8 +107,7 @@ class Scatterplot(View):
         ))
         self.add_fuel_legend(fig, go.Scattergl, x=[None], y=[None])
         n_hidden = len(df) - len(shown)
-        reason = "missing" + (" or imputed year" if "commissioning_year_raw" in (x, y) else "")
-        note = (f"{n_hidden:,} plants not drawn ({reason}, or ≤ 0 on a log axis)"
+        note = (f"{n_hidden:,} plants not drawn (missing value, or ≤ 0 on a log axis)"
                 + (" · ● reported  ✕ estimated generation" if mixed else ""))
         fig.update_layout(
             dragmode="select",
@@ -133,7 +128,6 @@ class Scatterplot(View):
     def highlight(self, df, ctrl, selection):
         x, y, log = ctrl[X_ID], ctrl[Y_ID], ctrl[LOG_ID] or []
         mixed = _mixed(x, y)
-        x, y = PLOT_COLUMN.get(x, x), PLOT_COLUMN.get(y, y)
         patch = Patch()
         self._apply(patch, _drawable(df, x, y, log), x, y, selection, mixed)
         self.clear_other_brush(patch, selection)

@@ -6,9 +6,11 @@ y = installed capacity (MW) by default, since T4 compares the age profile of eac
 fuel's capacity; or number of plants. Each row has its own y scale (Renewable has
 24,794 plants, Nuclear 195), so rows compare shapes, not heights.
 
-Imputed years (median per primary fuel, D10) are hidden by default: they stack
-half the plants on 14 fuel medians (12 distinct years) and would show spikes
-the data does not have.
+Half the plants have no commissioning year and are not imputed (D10). They
+cannot sit on the year axis, so each row states its unknown-year part as text at
+the top left, where the early-year bars are low ("year unknown: 40% of MW"), and,
+while a selection exists, how much of the selection has no year. A bar for them
+would set the row's y scale and flatten the histogram whose shape the row is for.
 
 Counts are binned on the server (5-year bins), so a highlight patch sends a few
 dozen numbers per row, not the years of every plant.
@@ -29,17 +31,35 @@ from ..config import CONTEXT_COLOR, FUEL_COLORS, OUTLINE_COLOR, OUTLINE_WIDTH
 from ..data import FUEL_GROUPS, KEY
 from .base import View
 
-IMPUTED_ID, MEASURE_ID = "age-imputed", "age-measure"
+MEASURE_ID = "age-measure"
 BIN = 5
 EDGES = np.arange(1895, 2025 + BIN, BIN)
 CENTRES = (EDGES[:-1] + BIN / 2).tolist()
 
 
-def _shown(df, ctrl):
-    shown = df[df["commissioning_year"].notna()]
-    if not ctrl[IMPUTED_ID]:
-        shown = shown[~shown["year_imputed"]]
-    return shown
+def _shown(df):
+    return df[df["year_known"]]
+
+
+def _total(sub, measure):
+    return sub["capacity_mw"].sum() if measure == "mw" else len(sub)
+
+
+def _unknown_text(group_df, measure, selected):
+    """Label for one row: the part of the row's plants (or of the selection) without a year."""
+    unit = "MW" if measure == "mw" else "plants"
+    unknown = group_df[~group_df["year_known"]]
+    if selected is not None:
+        sel_all = group_df[selected.loc[group_df.index]]
+        sel_unknown = sel_all[~sel_all["year_known"]]
+        if len(sel_all) == 0:
+            return ""
+        return f"selected, year unknown: {_total(sel_unknown, measure):,.0f} of {_total(sel_all, measure):,.0f} {unit}"
+    total = _total(group_df, measure)
+    if total == 0:
+        return ""
+    part = _total(unknown, measure)
+    return f"year unknown: {100 * part / total:.0f}% of {unit} ({part:,.0f})"
 
 
 def _binned(sub, measure):
@@ -49,7 +69,7 @@ def _binned(sub, measure):
 
 
 class AgeView(View):
-    control_specs = ((MEASURE_ID, "value", "mw"), (IMPUTED_ID, "value", []))
+    control_specs = ((MEASURE_ID, "value", "mw"),)
     events = ("selectedData", "clickData")
     remove_buttons = ("lasso2d",)  # only a horizontal box brush makes sense on a year axis
 
@@ -58,12 +78,9 @@ class AgeView(View):
             dcc.RadioItems(id=MEASURE_ID, options=[{"label": "MW", "value": "mw"},
                                                    {"label": "plants", "value": "n"}],
                            value="mw", inline=True, className="inline-check"),
-            dcc.Checklist(id=IMPUTED_ID, options=[{"label": "show imputed years", "value": "on"}],
-                          value=[], inline=True, className="inline-check"),
         ]
 
     def build(self, df, ctrl, selection):
-        shown = _shown(df, ctrl)
         measure = ctrl[MEASURE_ID]
         fig = make_subplots(rows=len(FUEL_GROUPS), cols=1, shared_xaxes=True,
                             vertical_spacing=0.04)
@@ -82,13 +99,6 @@ class AgeView(View):
             fig.update_yaxes(title=dict(text=group, font=dict(size=11, color=FUEL_COLORS[group])),
                              row=row, col=1, gridcolor="#eee", rangemode="tozero",
                              fixedrange=True, nticks=3)
-        hidden = int(df["year_imputed"].sum()) if not ctrl[IMPUTED_ID] else 0
-        missing = int(df["commissioning_year"].isna().sum())
-        note = []
-        if hidden:
-            note.append(f"{hidden:,} plants with imputed year hidden")
-        if missing:
-            note.append(f"{missing:,} without any year")
         fig.update_xaxes(gridcolor="#eee", range=[EDGES[0], EDGES[-1]])
         fig.update_xaxes(title="Commissioning year", row=len(FUEL_GROUPS), col=1)
         fig.update_layout(
@@ -96,25 +106,36 @@ class AgeView(View):
             margin=dict(l=60, r=10, t=22, b=40),
             plot_bgcolor="white",
             annotations=list(fig.layout.annotations) + [dict(
-                text=f"y: {unit} per {BIN}-year bin, own scale per row"
-                     + ("".join(f" · {n}" for n in note)),
+                text=f"y: {unit} per {BIN}-year bin, own scale per row · "
+                     f"{int((~df['year_known']).sum()):,} plants have no commissioning year",
                 xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom",
                 showarrow=False, font=dict(size=11, color="#555"))],
             uirevision="age",
         )
-        self._apply(fig, shown, measure, selection)
+        # One label per row, annotations 1..4 (annotation 0 is the note above).
+        for row in range(1, len(FUEL_GROUPS) + 1):
+            fig.add_annotation(text="", row=row, col=1, xref="x domain", yref="y domain",
+                               x=0.01, y=1, xanchor="left", yanchor="top", showarrow=False,
+                               font=dict(size=10, color="#555"), bgcolor="rgba(255,255,255,0.8)")
+        self._apply(fig, df, measure, selection)
         return fig
 
     def highlight(self, df, ctrl, selection):
         patch = Patch()
-        self._apply(patch, _shown(df, ctrl), ctrl[MEASURE_ID], selection)
+        self._apply(patch, df, ctrl[MEASURE_ID], selection)
         self.clear_other_brush(patch, selection)
         return patch
 
-    def _apply(self, fig, shown, measure, selection):
+    def _apply(self, fig, df, measure, selection):
+        """Bars and row labels; fig is a go.Figure or a Patch (same indexing)."""
         data = fig["data"]
-        selected = self.selected_mask(shown, selection)
+        labels = fig["layout"]["annotations"]
+        all_selected = self.selected_mask(df, selection)
+        shown = _shown(df)
+        selected = all_selected.loc[shown.index]
         for i, group in enumerate(FUEL_GROUPS):
+            labels[1 + i]["text"] = _unknown_text(df[df["fuel_group"] == group], measure,
+                                                  all_selected if selection else None)
             in_group = shown["fuel_group"] == group
             data[2 * i]["y"] = _binned(shown[in_group], measure).tolist()
             data[2 * i]["marker"]["color"] = CONTEXT_COLOR if selection else FUEL_COLORS[group]
@@ -125,7 +146,7 @@ class AgeView(View):
             data[2 * i + 1]["selectedpoints"] = None
 
     def ids_from_event(self, prop, data, df, ctrl):
-        shown = _shown(df, ctrl)
+        shown = _shown(df)
         if prop == "clickData":
             if not data or not data.get("points"):
                 return no_update
