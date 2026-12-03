@@ -34,7 +34,7 @@ def _swatch_label(group):
                       group])
 
 
-def generate_control_card(countries):
+def generate_control_card(countries, n_unknown_year):
     log_marks = {0: "1", 1: "10", 2: "100", 3: "1k", 4: "10k"}
     return html.Div(
         id="control-card",
@@ -45,11 +45,13 @@ def generate_control_card(countries):
             html.Label("Country", htmlFor=COUNTRY_ID),
             dcc.Dropdown(id=COUNTRY_ID, options=countries, value=[], multi=True,
                          placeholder="All countries"),
-            html.Label("Commissioning year (plants with unknown year kept only at full range)", htmlFor=YEAR_ID),
+            html.Label("Commissioning year", htmlFor=YEAR_ID),
             dcc.RangeSlider(id=YEAR_ID, min=YEAR_MIN, max=YEAR_MAX, step=1,
                             value=[YEAR_MIN, YEAR_MAX],
                             marks={y: str(y) for y in (1900, 1950, 2000, 2020)},
                             tooltip={"placement": "bottom", "always_visible": False}),
+            html.Div(f"Narrowing the range hides the {n_unknown_year:,} plants with no known year.",
+                     className="note slider-note"),
             html.Label("Capacity (MW, log scale)", htmlFor=CAPACITY_ID),
             dcc.RangeSlider(id=CAPACITY_ID, min=LOG_CAP_MIN, max=LOG_CAP_MAX, step=0.1,
                             value=[LOG_CAP_MIN, LOG_CAP_MAX], marks=log_marks),
@@ -61,4 +63,4 @@ def generate_control_card(countries):
 
 def make_menu_layout(df):
     countries = sorted(df["country_long"].astype(str).unique())
-    return [generate_description_card(len(df), len(countries)), generate_control_card(countries)]
+    return [generate_description_card(len(df), len(countries)), generate_control_card(countries, int((~df["year_known"]).sum()))]

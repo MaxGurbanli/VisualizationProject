@@ -158,6 +158,12 @@ table.facts td {
     font-size: 12px;
 }
 
+/* Footnote under a slider: below the slider marks, before the next label. */
+.slider-note {
+    font-size: 11px;
+    margin: 2px 0 6px 0;
+}
+
 /* The template capitalises dropdown text; keep data values as written. */
 .Select-placeholder, .Select-value-label, .dash-dropdown, .dash-dropdown * {
     text-transform: none !important;
