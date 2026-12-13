@@ -185,6 +185,18 @@ table.facts td {
     height: 100%;
 }
 
+/* The base map's hover labels and toolbar sit above the overlay; the rest of the base
+   map stays below it. Plotly puts hover labels in the last svg of the graph, and the
+   map layers set no z-index of their own, so these z-indexes compare directly. */
+.map-overlay {
+    z-index: 1;
+}
+
+#plant-map .svg-container > svg.main-svg:last-of-type,
+#plant-map .modebar-container {
+    z-index: 2;
+}
+
 /* The overlay only draws; brushing, clicks and hover go to the base map below. */
 .map-overlay,
 .map-overlay * {

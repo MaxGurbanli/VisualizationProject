@@ -9,11 +9,12 @@ The two encodings are shown one at a time, switched by a radio control (D31):
                    ramp over its full lightness range; countries without plants in the
                    filter are neutral grey with a legend entry. Nothing with a data
                    colour is drawn on top, so the luminance that encodes the share is
-                   not covered. A selection is shown as small hollow rings at the
-                   selected plants and an outline of their countries, without a veil.
+                   not covered. During a selection the countries that hold selected
+                   plants keep their shade and all other land turns grey (D13), by
+                   recolouring, without a veil.
   Plants           plants as points, colour = fuel group, area proportional to capacity,
                    on a neutral grey base map that encodes nothing. A selection is
-                   shown as before (D29): selected plants with a dark outline above a
+                   shown as before (D29): selected plants (outlined when few) above a
                    white veil that fades the rest.
 Why: the interim map drew the plant points on top of the choropleth. Two superimposed
 layers both using colour cannot be told apart (Munzner p.289), the points hid the
@@ -49,8 +50,8 @@ import numpy as np
 import plotly.graph_objects as go
 from dash import Input, Output, dcc, html, no_update
 
-from ..config import (FUEL_COLORS, LAND_COLOR, NO_DATA_COLOR, OUTLINE_COLOR,
-                      SHARE_COLORSCALE)
+from ..config import (CONTEXT_COLOR, FUEL_COLORS, LAND_COLOR, NO_DATA_COLOR, OUTLINE_COLOR,
+                      SHARE_COLORSCALE, outline_width)
 from ..data import FUEL_GROUPS, KEY, country_table, filtered_data, get_data
 from ..filters import FILTER_STORE_ID
 from ..selection import STORE_ID, ids_from_selected_data
@@ -68,12 +69,11 @@ VEIL = "rgba(255,255,255,0.78)"
 MAX_DIAMETER = 22  # px for the largest plant in the database
 MIN_DIAMETER = 2
 _SIZEREF = 2.0 * float(get_data()["capacity_mw"].max()) / MAX_DIAMETER ** 2
-# Share mode: a selected plant is a small hollow ring of fixed size. No fill, so the
-# country's shade stays visible inside it; no size channel, so a big selection does
-# not cover the countries again. The ring is drawn twice, white and wide below and
-# dark and thin on top, so it stays visible on both ends of the ramp.
-RING_DIAMETER = 7
-HALO = "white"
+# Share mode: the marks are countries, so a selection is shown at country level with
+# the dashboard's highlight rule (D13): the countries that hold selected plants keep
+# their shade, all other land turns the context grey. This recolours instead of laying
+# a veil or outlines over the ramp, so the selected countries keep their exact shade.
+# Where exactly the plants are is what plants mode shows.
 
 TRANSPARENT = "rgba(0,0,0,0)"
 TRANSPARENT_SCALE = [[0, TRANSPARENT], [1, TRANSPARENT]]
@@ -106,50 +106,50 @@ def _countries(df):
     return countries[countries["country"].isin(df["country"].astype(str).unique())]
 
 
-def _country_outline(codes, color, width):
-    """Outlines of the given countries with no fill (overlay, share mode)."""
-    return go.Choropleth(locations=codes, z=np.zeros(len(codes)), colorscale=TRANSPARENT_SCALE,
-                         showscale=False, hoverinfo="skip",
-                         marker=dict(line=dict(color=color, width=width)))
-
-
-def _rings(sub, color, width):
-    return go.Scattergeo(lat=sub["latitude"], lon=sub["longitude"], mode="markers",
-                         showlegend=False, hoverinfo="skip",
-                         marker=dict(symbol="circle-open", size=RING_DIAMETER, color=color,
-                                     line=dict(width=width)))
+def _shaded_countries(codes):
+    """The given countries in their renewable-share shade (overlay, share mode)."""
+    countries = country_table().set_index("country").loc[codes]
+    return go.Choropleth(locations=codes, z=countries["renewable_share"] * 100, zmin=0,
+                         zmax=100, colorscale=SHARE_COLORSCALE, showscale=False,
+                         hoverinfo="skip", marker=dict(line=dict(color="white", width=0.4)))
 
 
 def _overlay_figure(df, selection, mode):
     """The selection (within the filter) on a transparent map, in the mode's style."""
     sub = df[View.selected_mask(df, selection)]
-    fig = go.Figure()
+    # An empty geo trace first: a figure without traces would get Plotly's default
+    # cartesian axes, whose opaque grey plot area hides the base map.
+    fig = go.Figure(go.Scattergeo(lat=[None], lon=[None], mode="markers", showlegend=False,
+                                  hoverinfo="skip"))
     if mode == PLANTS:
         fig.add_trace(go.Scattergeo(
             lat=sub["latitude"], lon=sub["longitude"], mode="markers", showlegend=False,
             hoverinfo="skip",
             marker=dict(size=sub["capacity_mw"], sizemode="area", sizeref=_SIZEREF,
                         sizemin=MIN_DIAMETER + 1, color=[FUEL_COLORS[g] for g in sub["fuel_group"]],
-                        line=dict(color=OUTLINE_COLOR, width=0.7)),
+                        line=dict(color=OUTLINE_COLOR, width=outline_width(len(sub), 0.7))),
         ))
         # The key and the size note sit on this top layer, so the veil does not fade them.
         View.add_fuel_legend(fig, go.Scattergeo, lat=[None], lon=[None])
         notes = [_corner_note("Point area ∝ capacity", 1, "right")]
         bgcolor = VEIL if selection else TRANSPARENT
+        grey_land = False
     else:
-        if len(sub):
-            codes = sorted(sub["country"].astype(str).unique())
-            fig.add_trace(_country_outline(codes, HALO, 3))
-            fig.add_trace(_country_outline(codes, OUTLINE_COLOR, 1.2))
-            fig.add_trace(_rings(sub, HALO, 3))
-            fig.add_trace(_rings(sub, OUTLINE_COLOR, 1.2))
-        notes = ([_corner_note(f"{_swatch(OUTLINE_COLOR, '○')} selected plant, "
-                               "outlined: its country", 1, "right")] if len(sub) else [])
+        grey_land = len(sub) > 0
+        notes = []
+        if grey_land:
+            fig.add_trace(_shaded_countries(sorted(sub["country"].astype(str).unique())))
+            notes = [_corner_note(f"{_swatch(CONTEXT_COLOR)} countries without selected plants",
+                                  1, "right")]
         bgcolor = TRANSPARENT  # no veil: it would change every country's shade (D31)
     fig.update_layout(
         margin=MARGIN,
         paper_bgcolor=TRANSPARENT,
-        geo=dict(**GEO, showland=False, showcountries=False, showocean=False,
+        # showcountries is always on (invisible without a selection) so that Plotly loads
+        # the country shapes when the overlay is first drawn; a choropleth added later
+        # would otherwise fail to draw.
+        geo=dict(**GEO, showland=grey_land, landcolor=CONTEXT_COLOR, showcountries=True,
+                 countrycolor="white" if grey_land else TRANSPARENT, showocean=False,
                  showlakes=False, showrivers=False, bgcolor=bgcolor),
         legend=dict(orientation="h", y=0, yanchor="bottom", x=0, itemclick=False,
                     itemdoubleclick=False, bgcolor="rgba(255,255,255,0.7)"),
@@ -160,21 +160,22 @@ def _overlay_figure(df, selection, mode):
 
 class PlantMap(View):
     events = ("selectedData", "clickData")
-    control_specs = ((MODE_ID, "value", SHARE),)
+    control_specs = ((MODE_ID, "value", PLANTS),)
     # The base map does not change with the selection: the overlay shows it, and the
     # clientside callback in register_callbacks removes an outdated brush outline.
     highlights = False
 
     def make_controls(self):
-        return [dcc.RadioItems(id=MODE_ID, value=SHARE, inline=True, className="inline-check",
-                               options=[{"label": "Renewable share", "value": SHARE},
-                                        {"label": "Plants by fuel", "value": PLANTS}])]
+        return [html.Span("Show", className="control-label"),
+                dcc.RadioItems(id=MODE_ID, value=PLANTS, inline=True, className="inline-check",
+                               options=[{"label": "Plants by fuel", "value": PLANTS},
+                                        {"label": "Renewable share by country", "value": SHARE}])]
 
     def make_graph(self, figure):
         return html.Div(className="card-graph map-stack", children=[
             dcc.Graph(id=self.graph_id, figure=figure, config=self.graph_config(),
                       className="map-layer"),
-            dcc.Graph(id=OVERLAY_ID, figure=_overlay_figure(get_data(), None, SHARE),
+            dcc.Graph(id=OVERLAY_ID, figure=_overlay_figure(get_data(), None, PLANTS),
                       config={"staticPlot": True}, className="map-layer map-overlay"),
             dcc.Store(id=BRUSH_CLEARED_ID),
         ])

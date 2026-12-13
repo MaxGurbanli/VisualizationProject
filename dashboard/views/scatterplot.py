@@ -18,7 +18,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, Patch, State, ctx, dcc, html
 
 from ..config import (CONTEXT_COLOR, CONTEXT_OPACITY, FUEL_COLORS, OUTLINE_COLOR,
-                      OUTLINE_WIDTH, SOURCE_SYMBOL)
+                      OUTLINE_WIDTH, SOURCE_SYMBOL, outline_width)
 from ..data import FUEL_GROUPS, KEY, LOG_BY_DEFAULT, MIXED_SOURCE, QUANT_ATTRIBUTES
 from .base import View
 
@@ -147,6 +147,7 @@ class Scatterplot(View):
         data[OVERLAY]["text"] = sub["name"].tolist()
         data[OVERLAY]["marker"]["color"] = [FUEL_COLORS[g] for g in sub["fuel_group"]]
         data[OVERLAY]["marker"]["symbol"] = _symbols(sub, mixed)
+        data[OVERLAY]["marker"]["line"]["width"] = outline_width(len(sub))
         data[OVERLAY]["selectedpoints"] = None
 
 
