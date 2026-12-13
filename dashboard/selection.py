@@ -54,7 +54,8 @@ def make_store(views):
 
 
 # A brush event reduced in the browser to what the server reads from it: the
-# distinct plant ids (customdata) and the brushed range. Plotly's selectedData has
+# distinct plant ids (customdata), the distinct countries of a choropleth (location)
+# and the brushed range. Plotly's selectedData has
 # coordinates, text and indices for every point (2.3 MB for a 12k-plant brush on the
 # map), and the selection callback would upload it on every trigger.
 _COMPACT_SELECTED_DATA = """function (data) {
@@ -64,6 +65,9 @@ _COMPACT_SELECTED_DATA = """function (data) {
         var c = p.customdata;
         if (typeof c === "string") {
             if (!seen[c]) { seen[c] = true; points.push({customdata: c}); }
+        } else if (typeof p.location === "string") {
+            // a country of a choropleth: the map turns it into that country's plants
+            if (!seen["@" + p.location]) { seen["@" + p.location] = true; points.push({location: p.location}); }
         } else if (!other) {
             other = true;  // a non-plant mark (e.g. a bar): one is enough to say "not empty"
             points.push({customdata: c === undefined ? null : c});
