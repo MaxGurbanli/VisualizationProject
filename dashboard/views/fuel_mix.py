@@ -90,6 +90,8 @@ class FuelMix(View):
                                   + "<extra></extra>",
                 ))
         pct = ctrl[MODE_ID] == "pct"
+        # At least one (empty) row: on an axis of length zero Plotly fails, and the graph then
+        # ignores every later update.
         rows = min(VISIBLE_ROWS, max(len(countries), 1))
         largest = float(total.sum(axis=1).max()) if len(countries) else 1.0
         fig.update_layout(
@@ -102,7 +104,7 @@ class FuelMix(View):
                                   font=TITLE_FONT),
                        gridcolor="#eee", range=[0, 100] if pct else [0, 1.03 * largest], fixedrange=True),
             yaxis=dict(categoryorder="array", categoryarray=countries, range=[rows - 0.5, -0.5],
-                       minallowed=-0.5, maxallowed=len(countries) - 0.5, tickmode="linear", dtick=1,
+                       minallowed=-0.5, maxallowed=max(len(countries), 1) - 0.5, tickmode="linear", dtick=1,
                        tickfont=dict(size=10), automargin=True),
             # Scrolling survives a change of baseline or unit, but starts at the top again
             # when a filter changes the list of countries.
