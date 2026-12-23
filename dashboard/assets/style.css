@@ -402,9 +402,10 @@ table.profiles tr:first-child th {
     margin: 0 8px 0 0 !important;
 }
 
-#control-card .dash-dropdown-content button {
-    width: auto;
-    margin: 0;
+/* No "Select all" and "Deselect all": an empty country list already means all countries, so
+   neither would change a view. The cross in the closed list clears it. */
+.dash-dropdown-content .dash-dropdown-actions {
+    display: none;
 }
 
 #control-card #keep-selected-countries {
