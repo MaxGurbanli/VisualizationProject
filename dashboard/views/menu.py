@@ -4,18 +4,32 @@ The filters here are the only controls that remove plants from the views (D12);
 everything else highlights. The two range sliders are scented (D38): a small histogram on
 top of each shows how many plants lie where, so the user sees what a range would keep
 before moving the handle. Bars outside the chosen range are light.
+
+A selection in a view does not change the country filter by itself, since that would remove
+the context the selection is compared with. The button under the country list does it when
+the user asks: it puts the countries of the current selection in the list (D43).
 """
 
-from dash import Input, Output, dcc, html
+from dash import Input, Output, State, dcc, html, no_update
 
 from ..config import FUEL_COLORS
 from ..data import (DEFAULT_FILTERS, FUEL_GROUPS, LOG_CAP_MAX, LOG_CAP_MIN, YEAR_MAX, YEAR_MIN,
-                    slider_histogram)
+                    filtered_data, selection_mask, slider_histogram)
 from ..filters import CAPACITY_ID, COUNTRY_ID, FILTER_STORE_ID, FUEL_ID, YEAR_ID
-from ..selection import RESET_ID
+from ..selection import RESET_ID, STORE_ID
 
 
 YEAR_SCENT_ID, CAPACITY_SCENT_ID = "scent-year", "scent-capacity"
+KEEP_ID = "keep-selected-countries"
+KEEP_TEXT = "Keep only selected countries"
+
+
+def selected_countries(selection, filters):
+    """Names of the countries that hold selected plants in the current filter."""
+    if not selection:
+        return []
+    df = filtered_data(filters)
+    return sorted(df.loc[selection_mask(selection)[df.index], "country_long"].astype(str).unique())
 
 
 def scent(attribute, filters):
@@ -62,7 +76,9 @@ def generate_control_card(countries, n_unknown_year):
                           options=[{"label": _swatch_label(g), "value": g} for g in FUEL_GROUPS]),
             html.Label("Country", htmlFor=COUNTRY_ID),
             dcc.Dropdown(id=COUNTRY_ID, options=countries, value=[], multi=True,
-                         placeholder="All countries"),
+                         placeholder="All countries", maxHeight=460, optionHeight=28),
+            html.Button(KEEP_TEXT, id=KEEP_ID, n_clicks=0, disabled=True,
+                        title="Filter all views to the countries of the current selection"),
             html.Label("Commissioning year", htmlFor=YEAR_ID),
             html.Div(scent("year_range", None), id=YEAR_SCENT_ID, className="scent"),
             dcc.RangeSlider(id=YEAR_ID, min=YEAR_MIN, max=YEAR_MAX, step=1,
@@ -92,3 +108,17 @@ def register_callbacks(app):
                   Input(FILTER_STORE_ID, "data"), prevent_initial_call=True)
     def update_scent(filters):
         return scent("year_range", filters), scent("log_capacity_range", filters)
+
+    @app.callback(Output(KEEP_ID, "children"), Output(KEEP_ID, "disabled"),
+                  Input(STORE_ID, "data"), Input(FILTER_STORE_ID, "data"))
+    def update_keep_button(selection, filters):
+        n = len(selected_countries(selection, filters))
+        if not n:
+            return KEEP_TEXT, True
+        return f"Keep only {n} selected {'country' if n == 1 else 'countries'}", False
+
+    @app.callback(Output(COUNTRY_ID, "value"), Input(KEEP_ID, "n_clicks"),
+                  State(STORE_ID, "data"), State(FILTER_STORE_ID, "data"),
+                  prevent_initial_call=True)
+    def keep_selected_countries(_n, selection, filters):
+        return selected_countries(selection, filters) or no_update

@@ -380,3 +380,45 @@ table.profiles tr:first-child th {
 #parallel-coordinates .axis-brush .highlight {
     stroke: #37474f !important;
 }
+
+/* Country list: one line per country, and enough of them in view to scroll comfortably. */
+.dash-dropdown-content label.dash-dropdown-option {
+    display: flex !important;
+    align-items: center;
+    height: 28px;
+    margin: 0 !important;
+    padding: 0 12px;
+    box-sizing: border-box;
+    font-weight: normal !important;
+}
+
+.dash-dropdown-content .dash-options-list-option-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dash-dropdown-content .dash-options-list-option-wrapper input {
+    margin: 0 8px 0 0 !important;
+}
+
+#control-card .dash-dropdown-content button {
+    width: auto;
+    margin: 0;
+}
+
+#control-card #keep-selected-countries {
+    margin-top: 6px;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 6px;
+    font-size: 12px;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+#control-card #keep-selected-countries:disabled {
+    color: #999;
+    border-color: #ddd;
+    cursor: default;
+}
