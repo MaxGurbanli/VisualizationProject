@@ -375,3 +375,8 @@ table.profiles tr:first-child th {
 @keyframes waiting-move {
     to { left: 75%; }
 }
+
+/* Brushed ranges of the parallel coordinates: Plotly's own magenta is our Residual colour. */
+#parallel-coordinates .axis-brush .highlight {
+    stroke: #37474f !important;
+}

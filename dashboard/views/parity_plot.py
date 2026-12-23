@@ -2,8 +2,8 @@
 
 Every plant that has both values: WRI's estimate on x, the reported value on y, both on
 log axes over the same range. Two values of one quantity compare best as position on a
-common scale: on the dark y = x line they are equal, and inside the grey band the estimate
-is within 25% of the reported value.
+common scale: on the dark y = x line they are equal, and inside the grey band the reported
+value is within 25% of the estimate.
 
 Colour = fuel group, as in every view. The estimation method is neither a colour (that
 would be a second meaning for hue) nor a filter (only the input panel filters, D12): the
