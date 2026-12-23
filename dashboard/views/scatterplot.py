@@ -1,4 +1,4 @@
-"""Scatterplot with selectable axes (T5, D18).
+"""Scatterplot with selectable axes (T2.2, T3.1, D18).
 
 X and Y are chosen from dropdowns over the quantitative attributes (A3 ex. 2b, 2c),
 each with its own log toggle. Colour = fuel group. When an axis shows an attribute
@@ -7,30 +7,30 @@ which one each plant has (circle vs x), so measurement and model output are neve
 mixed unmarked (D6, D30); otherwise all markers are circles. Plants that cannot be drawn (missing value,
 or zero/negative on a log axis) are counted on the plot (D7).
 
+Points are drawn in a fixed random order, so that no fuel group hides the others by being
+drawn last (D33).
+
 Trace layout (fixed, so patches can address traces by index):
-  0..11 one Scattergl trace per (fuel group, generation source); a scalar symbol
-        per trace, since Plotly validates a per-point symbol array slowly (0.4 s)
-  12    overlay: the selected plants, fuel colour with a dark outline (D13)
+  0..2  one Scattergl trace per generation source, all fuel groups in it (a scalar symbol
+        per trace, since Plotly validates a per-point symbol array slowly)
+  3     overlay: the selected plants, fuel colour with a dark outline (D13)
 """
 
 import numpy as np
 import plotly.graph_objects as go
 from dash import Input, Output, Patch, State, ctx, dcc, html
 
-from ..config import (CONTEXT_COLOR, CONTEXT_OPACITY, FUEL_COLORS, OUTLINE_COLOR,
-                      OUTLINE_WIDTH, SOURCE_SYMBOL)
-from ..data import FUEL_GROUPS, KEY, LOG_BY_DEFAULT, MIXED_SOURCE, QUANT_ATTRIBUTES
-from .base import View
+from ..config import (FUEL_RANGE, FUEL_SCALE, OUTLINE_COLOR,
+                      OUTLINE_WIDTH, SOURCE_SYMBOL, outline_width)
+from ..data import KEY, LOG_BY_DEFAULT, MIXED_SOURCE, QUANT_ATTRIBUTES
+from .base import FONT, TITLE_FONT, View
 
 X_ID, Y_ID, LOG_ID = "scatter-x", "scatter-y", "scatter-log"
 DEFAULT_X, DEFAULT_Y = "capacity_mw", "generation_2017_best"
 SOURCES = ("reported", "estimated", None)
-BASE_TRACES = [(g, src) for g in FUEL_GROUPS for src in SOURCES]
-OVERLAY = len(BASE_TRACES)
-MARKER_SIZE = 5
-# Column actually plotted per attribute: commissioning year uses only reported years,
-# since imputed years (fuel medians) would draw false vertical stripes (D10).
-PLOT_COLUMN = {"commissioning_year": "commissioning_year_raw"}
+OVERLAY = len(SOURCES)
+MARKER_SIZE = 4
+OPACITY = 0.7
 NOTE_STYLE = "font-size:11px;color:#555"
 
 
@@ -57,13 +57,21 @@ def _symbols(sub, mixed):
                      SOURCE_SYMBOL[None]).tolist()
 
 
+def _by_source(plants):
+    """[(source, its plants in the random draw order)], one entry per trace."""
+    source = plants["generation_2017_source"]
+    return [(src, plants[source.isna() if src is None else source == src].sort_values("draw_order"))
+            for src in SOURCES]
+
+
 def _hover(x, y):
     return ("%{text}<br>%{customdata}<br>"
             f"{QUANT_ATTRIBUTES[x]}: %{{x:,.3~g}}<br>{QUANT_ATTRIBUTES[y]}: %{{y:,.3~g}}"
-            "<extra>%{fullData.name}</extra>")
+            "<extra></extra>")
 
 
 class Scatterplot(View):
+    card_class = "card-third"
     control_specs = (
         (X_ID, "value", DEFAULT_X),
         (Y_ID, "value", DEFAULT_Y),
@@ -89,39 +97,33 @@ class Scatterplot(View):
         hover = _hover(x, y)
         mixed = _mixed(x, y)
         x_label, y_label = QUANT_ATTRIBUTES[x], QUANT_ATTRIBUTES[y]
-        x, y = PLOT_COLUMN.get(x, x), PLOT_COLUMN.get(y, y)
         shown = _drawable(df, x, y, log)
         fig = go.Figure()
-        source = shown["generation_2017_source"]
-        for group, src in BASE_TRACES:
-            in_src = source.isna() if src is None else source == src
-            sub = shown[(shown["fuel_group"] == group) & in_src]
+        for src, sub in _by_source(shown):
             fig.add_trace(go.Scattergl(
-                x=sub[x], y=sub[y], customdata=sub[KEY], text=sub["name"],
-                mode="markers", name=group, showlegend=False,
-                marker=dict(size=MARKER_SIZE, color=FUEL_COLORS[group], opacity=0.7,
+                x=sub[x].to_numpy("float32"), y=sub[y].to_numpy("float32"), customdata=sub[KEY],
+                text=sub["hover_name"], mode="markers", showlegend=False,
+                marker=dict(size=MARKER_SIZE, opacity=OPACITY,
+                            color=sub["fuel_code"].to_numpy("int8"), **FUEL_RANGE,
+                            colorscale=FUEL_SCALE,
                             symbol=SOURCE_SYMBOL[src] if mixed else SOURCE_SYMBOL["reported"]),
                 hovertemplate=hover,
             ))
         fig.add_trace(go.Scattergl(
-            x=[], y=[], customdata=[], text=[], mode="markers", name="Selected",
-            showlegend=False,
-            marker=dict(size=MARKER_SIZE + 2, line=dict(color=OUTLINE_COLOR, width=OUTLINE_WIDTH)),
+            x=[], y=[], customdata=[], text=[], mode="markers", showlegend=False,
+            marker=dict(size=MARKER_SIZE + 2, color=[], **FUEL_RANGE, colorscale=FUEL_SCALE,
+                        line=dict(color=OUTLINE_COLOR, width=OUTLINE_WIDTH)),
             hovertemplate=hover,
         ))
-        self.add_fuel_legend(fig, go.Scattergl, x=[None], y=[None])
         n_hidden = len(df) - len(shown)
-        reason = "missing" + (" or imputed year" if "commissioning_year_raw" in (x, y) else "")
-        note = (f"{n_hidden:,} plants not drawn ({reason}, or ≤ 0 on a log axis)"
-                + (" · ● reported  ✕ estimated generation" if mixed else ""))
+        note = (f"{n_hidden:,} plants not drawn (no value, or ≤ 0 on a log axis)"
+                + ("<br>● reported  ✕ estimated generation" if mixed else ""))
         fig.update_layout(
-            dragmode="select",
-            margin=dict(l=55, r=10, t=10, b=58),
-            xaxis=dict(title=dict(text=f"{x_label}<br><span style='{NOTE_STYLE}'>{note}</span>"),
+            font=FONT, dragmode="select",
+            margin=dict(l=50, r=8, t=6, b=60 if mixed else 46),
+            xaxis=dict(title=dict(text=f"{x_label}<br><span style='{NOTE_STYLE}'>{note}</span>", font=TITLE_FONT),
                        type="log" if "x" in log else "linear"),
-            yaxis=dict(title=y_label, type="log" if "y" in log else "linear"),
-            legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0, itemclick=False,
-                        itemdoubleclick=False),
+            yaxis=dict(title=dict(text=y_label, font=TITLE_FONT), type="log" if "y" in log else "linear"),
             uirevision=f"{x}-{y}-{'-'.join(sorted(log))}",
             plot_bgcolor="white",
         )
@@ -133,7 +135,6 @@ class Scatterplot(View):
     def highlight(self, df, ctrl, selection):
         x, y, log = ctrl[X_ID], ctrl[Y_ID], ctrl[LOG_ID] or []
         mixed = _mixed(x, y)
-        x, y = PLOT_COLUMN.get(x, x), PLOT_COLUMN.get(y, y)
         patch = Patch()
         self._apply(patch, _drawable(df, x, y, log), x, y, selection, mixed)
         self.clear_other_brush(patch, selection)
@@ -142,19 +143,12 @@ class Scatterplot(View):
     def _apply(self, fig, shown, x, y, selection, mixed):
         """Set dimming and the overlay; fig is a go.Figure or a Patch (same indexing)."""
         data = fig["data"]
-        for i, (group, _src) in enumerate(BASE_TRACES):
-            data[i]["marker"]["color"] = CONTEXT_COLOR if selection else FUEL_COLORS[group]
-            data[i]["marker"]["opacity"] = CONTEXT_OPACITY if selection else 0.7
-            data[i]["selectedpoints"] = None
+        for i, (_src, plants) in enumerate(_by_source(shown)):
+            self.show_plants(data[i], plants, selection, OPACITY)
         sub = shown[self.selected_mask(shown, selection)]
-        data[OVERLAY]["x"] = sub[x].tolist()
-        data[OVERLAY]["y"] = sub[y].tolist()
-        data[OVERLAY]["customdata"] = sub[KEY].tolist()
-        data[OVERLAY]["text"] = sub["name"].tolist()
-        data[OVERLAY]["marker"]["color"] = [FUEL_COLORS[g] for g in sub["fuel_group"]]
+        self.show_selected(data[OVERLAY], sub, x, y)
         data[OVERLAY]["marker"]["symbol"] = _symbols(sub, mixed)
-        data[OVERLAY]["selectedpoints"] = None
-
+        data[OVERLAY]["marker"]["line"]["width"] = outline_width(len(sub))
 
     def register_callbacks(self, app):
         @app.callback(Output(LOG_ID, "value"), Input(X_ID, "value"), Input(Y_ID, "value"),
@@ -171,4 +165,4 @@ class Scatterplot(View):
 
 
 def make_scatterplot(df):
-    return Scatterplot("Output against size", "scatterplot", df)
+    return Scatterplot("Output and size", "scatterplot", df)

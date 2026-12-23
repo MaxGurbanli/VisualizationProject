@@ -1,188 +1,240 @@
-"""World map: renewable-share choropleth with plants as points (T2, T3, D15).
+"""World map in two modes: plants as points, or countries by renewable share (T1.1, T1.2).
 
-Equal Earth projection, an equal-area projection, so shaded country areas are
-comparable (Mercator inflates high latitudes). Countries are shaded by renewable
-share of installed capacity (a rate, so country size does not drive the shade),
-single-hue sequential ramp. Plants are points, colour = fuel group, area
-proportional to capacity.
+Equal Earth projection, an equal-area projection, so shaded country areas are comparable
+(Mercator inflates high latitudes). basemap.py projects the plants and the outlines.
 
-Two stacked graphs (D8, D13):
-  plant-map          the base map: choropleth (trace 0) and one Scattergeo trace per
-                     fuel group (traces 1..4). It handles brushing, clicks, hover and
-                     zoom, and is redrawn only when the filters change.
-  plant-map-overlay  drawn on top with the same projection and margins, without
-                     mouse events: the selected plants (fuel colour, dark outline),
-                     and a white veil over the base map while a selection exists, so
-                     the other plants and countries fade into the background.
-Why: Plotly draws geo points as SVG and redraws every trace of a geo subplot on any
-change. With all 34,936 plants that takes about 4.5 s in the browser, even when only
-the selected plants change; the overlay holds only the selection and redraws in
-about 0.1 s. Plotly's WebGL map (Scattermap) would be fast but only has the Web
-Mercator projection.
+The two encodings are shown one at a time, switched by a radio control (D31). Two
+superimposed layers that both use colour cannot be told apart (Munzner p.289), so:
+  Plants           points, hue = fuel group, area proportional to capacity, on neutral grey
+                   land that encodes nothing. Large plants are drawn first, so that small
+                   ones stay visible and no fuel group covers another by its place in the
+                   list (D33).
+  Renewable share  countries in seven classes of a single-hue ramp (a rate, so country size
+                   does not drive the shade); countries without plants in the filter are
+                   neutral grey with a legend entry.
 
-assets/map_overlay.js copies the base map's zoom and pan to the overlay. An outdated
-brush rectangle on the base map is removed in the browser (clientside callback):
-any figure update from the server, even a Patch of one layout key, makes Dash hand
-Plotly a new figure and Plotly redraws all 35k points.
+A selection follows the dashboard's rule in both modes (D13): what is selected keeps its
+colour, everything else turns light grey. In share mode the marks are countries, so the
+countries that hold selected plants keep their shade.
 
-Linking: a box or lasso over plants selects them; a click on a plant selects it,
-a click on a country selects that country's plants in the current filter.
+Traces (fixed order, so patches can address them by index):
+  Plants           LAND, all land as one shape (SVG); PLANTS_T, all plants in the filter
+                   (WebGL); SELECTED, the selected plants again on top (WebGL)
+  Renewable share  one filled outline per country, in the order of CODES (SVG), then an
+                   invisible point per country, which a box or lasso can catch
+Why not Plotly's geo subplot: it draws points as SVG and redraws all of them on every
+change. On plain axes the plants are one WebGL trace, and grey context costs one patched
+colour (D32).
+
+Linking: a box or lasso selects the plants in it, or in share mode the countries whose
+centre it contains. A click selects one plant, or in share mode one country (its plants in
+the filter, D28). In plants mode countries are only background, so they do not react.
 """
 
 import numpy as np
 import plotly.graph_objects as go
-from dash import Input, Output, dcc, html, no_update
+from dash import Input, Output, Patch, dcc, html, no_update
 
-from ..config import FUEL_COLORS, OUTLINE_COLOR, SHARE_COLORSCALE
-from ..data import FUEL_GROUPS, KEY, country_table, filtered_data, get_data
-from ..filters import FILTER_STORE_ID
-from ..selection import STORE_ID, ids_from_selected_data
-from .base import View
+from ..basemap import outlines
+from ..config import (CONTEXT_COLOR, FUEL_COLORS, FUEL_RANGE,
+                      FUEL_SCALE, LAND_COLOR, NO_DATA_COLOR, OUTLINE_COLOR, SHARE_COLORS,
+                      SHARE_SCALE, outline_width, share_color)
+from ..data import FUEL_GROUPS, KEY, country_table, get_data
+from ..selection import ids_from_selected_data
+from .base import FONT, View, packed
 
-OVERLAY_ID = "plant-map-overlay"
-BRUSH_CLEARED_ID = "plant-map-brush-cleared"  # dummy output of the clientside callback
+MODE_ID, LEGEND_ID = "map-mode", "map-legend"
+SHARE, PLANTS = "share", "plants"
+
+CODES = list(outlines())
+LAND, PLANTS_T, SELECTED = 0, 1, 2
+COUNTRY_PREFIX = "country:"  # tells a country's centre point from a plant id
+
 POINT_OPACITY = 0.75
-# White veil over the base map while a selection exists: the context fades (D13)
-# without redrawing its 35k points.
-VEIL = "rgba(255,255,255,0.78)"
 MAX_DIAMETER = 22  # px for the largest plant in the database
-MIN_DIAMETER = 2
-_SIZEREF = 2.0 * float(get_data()["capacity_mw"].max()) / MAX_DIAMETER ** 2
+MIN_DIAMETER = 2   # smaller points would lose their hue
+_MAX_CAPACITY = float(get_data()["capacity_mw"].max())
+_SIZEREF = 2.0 * _MAX_CAPACITY / MAX_DIAMETER ** 2
 
-# Both graphs must project identically, so they share the geo settings and use fixed
-# margins (Plotly would otherwise widen the base map's right margin for the colorbar).
-GEO = dict(projection=dict(type="equal earth"), showframe=False, showcoastlines=False,
-           lataxis=dict(range=[-60, 85]), domain=dict(x=[0, 1], y=[0, 1]))
-MARGIN = dict(l=0, r=80, t=0, b=0, autoexpand=False)
-
-PLANT_HOVER = "%{text}<br>%{customdata}<br>%{marker.size:,.0f} MW<extra>%{fullData.name}</extra>"
+PLANT_HOVER = "%{text}<br>%{customdata}<br>%{marker.size:,.0f} MW<extra></extra>"
 
 
-def _countries(df):
-    """Countries that have plants in the current filter; the share itself is over
-    all of a country's plants (D9)."""
-    countries = country_table()
-    return countries[countries["country"].isin(df["country"].astype(str).unique())]
+def _size_legend():
+    """Circles of the same area scale as the map's points."""
+    items = []
+    for mw in (1000, 5000, 20000):
+        d = MAX_DIAMETER * (mw / _MAX_CAPACITY) ** 0.5
+        items += [html.Span(className="size-dot", style={"width": f"{d:.1f}px", "height": f"{d:.1f}px"}),
+                  html.Span(f"{mw / 1000:g} GW")]
+    return items
 
 
-def _overlay_figure(df, selection):
-    """Selected plants (within the filter) on a transparent map, plus the veil."""
-    sub = df[View.selected_mask(df, selection)]
-    fig = go.Figure(go.Scattergeo(
-        lat=sub["latitude"], lon=sub["longitude"], mode="markers", showlegend=False,
-        hoverinfo="skip",
-        marker=dict(size=sub["capacity_mw"], sizemode="area", sizeref=_SIZEREF,
-                    sizemin=MIN_DIAMETER + 1, color=[FUEL_COLORS[g] for g in sub["fuel_group"]],
-                    line=dict(color=OUTLINE_COLOR, width=0.7)),
-    ))
-    # The key and the size note sit on this top layer, so the veil does not fade them.
-    View.add_fuel_legend(fig, go.Scattergeo, lat=[None], lon=[None])
-    fig.update_layout(
-        margin=MARGIN,
-        paper_bgcolor="rgba(0,0,0,0)",
-        geo=dict(**GEO, showland=False, showcountries=False, showocean=False,
-                 showlakes=False, showrivers=False,
-                 bgcolor=VEIL if selection else "rgba(0,0,0,0)"),
-        legend=dict(orientation="h", y=0, yanchor="bottom", x=0, itemclick=False,
-                    itemdoubleclick=False, bgcolor="rgba(255,255,255,0.7)"),
-        annotations=[dict(text="Point area ∝ capacity", xref="paper", yref="paper",
-                          x=1, y=0, xanchor="right", yanchor="bottom", showarrow=False,
-                          font=dict(size=11, color="#555"))],
-    )
-    return fig
+def _legend(mode):
+    """Key of the current mode, as HTML in the map's corner so that it does not zoom."""
+    if mode == PLANTS:
+        fuels = [html.Span([html.Span(className="swatch", style={"backgroundColor": c}), g])
+                 for g, c in FUEL_COLORS.items()]
+        return [html.Div(fuels), html.Div([html.Span("Area = capacity:")] + _size_legend())]
+    return [html.Div(html.Span([html.Span(className="swatch", style={"backgroundColor": NO_DATA_COLOR}),
+                                "no plants in the filter"]))]
+
+
+def _joined_outlines(axis):
+    """All outlines in one list, with a gap (None) between countries."""
+    joined = []
+    for code in CODES:
+        joined += [*outlines()[code][axis], None]
+    return joined[:-1]
+
+
+def _by_size(plants):
+    """Large plants first: small ones are drawn over them, whatever their fuel (D33)."""
+    return plants.sort_values("capacity_mw", ascending=False)
+
+
+def _country_colors(df, selection):
+    """Fill of every outline in share mode, in the order of CODES."""
+    shares = country_table().set_index("country")["renewable_share"]
+    present = set(df["country"].astype(str).unique())
+    if selection is None:
+        return [share_color(shares[c]) if c in present else NO_DATA_COLOR for c in CODES]
+    chosen = set(df.loc[View.selected_mask(df, selection), "country"].astype(str).unique())
+    return [share_color(shares[c]) if c in chosen else CONTEXT_COLOR for c in CODES]
 
 
 class PlantMap(View):
     events = ("selectedData", "clickData")
-    # The base map does not change with the selection: the overlay shows it, and the
-    # clientside callback in register_callbacks removes an outdated brush outline.
-    highlights = False
+    control_specs = ((MODE_ID, "value", PLANTS),)
+    card_class = "card-map"
+
+    def make_controls(self):
+        return [dcc.RadioItems(id=MODE_ID, value=PLANTS, inline=True, className="inline-check",
+                               options=[{"label": "Plants by fuel", "value": PLANTS},
+                                        {"label": "Renewable share", "value": SHARE}])]
 
     def make_graph(self, figure):
-        return html.Div(className="card-graph map-stack", children=[
-            dcc.Graph(id=self.graph_id, figure=figure, config=self.graph_config(),
-                      className="map-layer"),
-            dcc.Graph(id=OVERLAY_ID, figure=_overlay_figure(get_data(), None),
-                      config={"staticPlot": True}, className="map-layer map-overlay"),
-            dcc.Store(id=BRUSH_CLEARED_ID),
+        return html.Div(className="card-graph map-box", children=[
+            dcc.Graph(id=self.graph_id, figure=figure, className="map-graph",
+                      config={**self.graph_config(), "scrollZoom": True}),
+            html.Div(_legend(PLANTS), id=LEGEND_ID, className="map-legend"),
         ])
 
     def build(self, df, ctrl, selection):
-        countries = _countries(df)
         fig = go.Figure()
-        fig.add_trace(go.Choropleth(
-            locations=countries["country"], z=countries["renewable_share"] * 100,
-            zmin=0, zmax=100, colorscale=SHARE_COLORSCALE,
-            customdata=np.stack([countries["country_long"], countries["total_mw"]], axis=-1),
-            hovertemplate=("%{customdata[0]}<br>Renewable share %{z:.0f}%"
-                           "<br>Total %{customdata[1]:,.0f} MW<extra></extra>"),
-            marker=dict(line=dict(color="white", width=0.4)),
-            colorbar=dict(title=dict(text="Renewable<br>share (%)", font=dict(size=11)),
-                          thickness=10, len=0.6, x=1.0, ticksuffix=""),
-            selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=1)),
-            name="countries",
-        ))
-        # Plotly's own brush styling is switched off (selected = unselected = normal):
-        # the overlay shows the selection.
-        same = dict(marker=dict(opacity=POINT_OPACITY))
-        for group in FUEL_GROUPS:
-            sub = df[df["fuel_group"] == group]
-            fig.add_trace(go.Scattergeo(
-                lat=sub["latitude"], lon=sub["longitude"], customdata=sub[KEY],
-                text=sub["name"], mode="markers", name=group, showlegend=False,
-                marker=dict(size=sub["capacity_mw"], sizemode="area", sizeref=_SIZEREF,
-                            sizemin=MIN_DIAMETER, color=FUEL_COLORS[group],
-                            opacity=POINT_OPACITY, line=dict(width=0)),
-                selected=same, unselected=same,
-                hovertemplate=PLANT_HOVER,
-            ))
+        if ctrl[MODE_ID] == PLANTS:
+            self._add_plants(fig, df)
+            self._apply_plants(fig, df, selection)
+        else:
+            self._add_countries(fig, df, selection)
+        axis = dict(showgrid=False, zeroline=False, showticklabels=False, ticks="")
         fig.update_layout(
-            dragmode="select",
-            margin=MARGIN,
-            showlegend=False,
-            geo=dict(**GEO, showcountries=True, countrycolor="white",
-                     showland=True, landcolor="#f2f2f2"),
-            uirevision="map",
+            font=FONT, dragmode="select", hovermode="closest", plot_bgcolor="white",
+            margin=dict(l=0, r=0, t=0, b=0),
+            xaxis=dict(**axis, range=[-2.72, 2.72]),
+            yaxis=dict(**axis, range=[-1.12, 1.32], scaleanchor="x"),
+            uirevision="map",  # zoom and pan survive filter and mode changes
         )
         return fig
 
-    def register_callbacks(self, app):
-        @app.callback(Output(OVERLAY_ID, "figure"),
-                      Input(FILTER_STORE_ID, "data"), Input(STORE_ID, "data"))
-        def update_overlay(filters, selection):
-            return _overlay_figure(filtered_data(filters), selection)
+    @staticmethod
+    def _add_countries(fig, df, selection):
+        info = country_table().set_index("country")
+        present = set(df["country"].astype(str).unique())
+        for code, color in zip(CODES, _country_colors(df, selection)):
+            shape = outlines()[code]
+            hover = {}
+            if code in present:
+                row = info.loc[code]
+                hover = dict(hoveron="fills", hoverinfo="text",
+                             text=f"{row['country_long']}<br>Renewable share {100 * row['renewable_share']:.0f}%"
+                                  f"<br>Total {row['total_mw']:,.0f} MW")
+            fig.add_trace(go.Scatter(x=shape["x"], y=shape["y"], mode="lines", fill="toself",
+                                     fillcolor=color, line=dict(color="white", width=0.5),
+                                     showlegend=False, **(hover or dict(hoverinfo="skip"))))
+        shown = [c for c in CODES if c in present]
+        fig.add_trace(go.Scatter(
+            x=[outlines()[c]["label"][0] for c in shown], y=[outlines()[c]["label"][1] for c in shown],
+            customdata=[COUNTRY_PREFIX + c for c in shown], mode="markers", hoverinfo="skip",
+            showlegend=False,
+            # The points only exist to be caught by a brush, and to carry the colour bar of the
+            # seven classes.
+            marker=dict(opacity=0, size=1, color=[0] * len(shown), cmin=0, cmax=100,
+                        colorscale=SHARE_SCALE, showscale=True,
+                        colorbar=dict(title=dict(text="Renewable share (%)", side="top", font=dict(size=11)),
+                                      orientation="h", x=0, xanchor="left", y=0.1,
+                                      yanchor="bottom", thickness=8, len=0.3, xpad=6, ypad=0, tickfont=dict(size=9),
+                                      tickvals=[100 * i / len(SHARE_COLORS) for i in range(len(SHARE_COLORS) + 1)],
+                                      tickformat=".0f")),
+            selected=dict(marker=dict(opacity=0)), unselected=dict(marker=dict(opacity=0)),
+        ))
 
-        # Same rule as View.brush_outdated. On a geo subplot Plotly does not keep the
-        # brush in layout.selections but draws it as an outline path, so the path is
-        # removed directly (the base map's own brush styling is switched off, so
-        # nothing else shows the old brush).
-        app.clientside_callback(
-            """function (selection) {
-                var gd = document.querySelector("#%s .js-plotly-plot");
-                var outdated = !selection || selection.source !== "%s"
-                               || selection.kind === "click";
-                if (gd && outdated) {
-                    gd.querySelectorAll(".select-outline").forEach(function (el) { el.remove(); });
-                }
-                return window.dash_clientside.no_update;
-            }""" % (self.graph_id, self.graph_id),
-            Output(BRUSH_CLEARED_ID, "data"), Input(STORE_ID, "data"),
-            prevent_initial_call=True,
-        )
+    @staticmethod
+    def _add_plants(fig, df):
+        fig.add_trace(go.Scatter(x=_joined_outlines("x"), y=_joined_outlines("y"), mode="lines",
+                                 fill="toself", fillcolor=LAND_COLOR, hoverinfo="skip",
+                                 line=dict(color="white", width=0.5), showlegend=False))
+        plants = _by_size(df)
+        fig.add_trace(go.Scattergl(
+            x=plants["map_x"].to_numpy("float32"), y=plants["map_y"].to_numpy("float32"),
+            customdata=plants[KEY], text=plants["hover_name"], mode="markers", showlegend=False,
+            hovertemplate=PLANT_HOVER,
+            marker=dict(size=plants["capacity_mw"].to_numpy("float32"), sizemode="area",
+                        sizeref=_SIZEREF, sizemin=MIN_DIAMETER, opacity=POINT_OPACITY,
+                        color=plants["fuel_code"].to_numpy("int8"), **FUEL_RANGE,
+                        colorscale=FUEL_SCALE, line=dict(width=0)),
+        ))
+        fig.add_trace(go.Scattergl(
+            x=[], y=[], customdata=[], text=[], mode="markers", showlegend=False,
+            hovertemplate=PLANT_HOVER,
+            marker=dict(size=[], sizemode="area", sizeref=_SIZEREF, sizemin=MIN_DIAMETER + 1,
+                        opacity=1, color=[], **FUEL_RANGE, colorscale=FUEL_SCALE,
+                        line=dict(color=OUTLINE_COLOR, width=0)),
+        ))
+
+    def highlight(self, df, ctrl, selection):
+        patch = Patch()
+        if ctrl[MODE_ID] == PLANTS:
+            self._apply_plants(patch, df, selection)
+        else:
+            for i, color in enumerate(_country_colors(df, selection)):
+                patch["data"][i]["fillcolor"] = color
+        self.clear_other_brush(patch, selection)
+        return patch
+
+    def _apply_plants(self, fig, df, selection):
+        """Grey context and the selected plants on top; fig is a go.Figure or a Patch."""
+        data = fig["data"]
+        base, top = data[PLANTS_T], data[SELECTED]
+        plants = _by_size(df)
+        self.show_plants(base, plants, selection, POINT_OPACITY)
+        sub = plants[self.selected_mask(plants, selection)]
+        self.show_selected(top, sub, "map_x", "map_y")
+        top["marker"]["size"] = packed(sub["capacity_mw"])
+        top["marker"]["line"]["width"] = outline_width(len(sub), 0.7)
+
+    def register_callbacks(self, app):
+        @app.callback(Output(LEGEND_ID, "children"), Input(MODE_ID, "value"),
+                      prevent_initial_call=True)
+        def update_legend(mode):
+            return _legend(mode)
+
+    @staticmethod
+    def _plants_of(df, codes):
+        return df.loc[df["country"].astype(str).isin(codes), KEY].tolist() or no_update
 
     def ids_from_event(self, prop, data, df, ctrl):
         if prop == "selectedData":
-            return ids_from_selected_data(data)
+            ids = ids_from_selected_data(data)
+            codes = {i[len(COUNTRY_PREFIX):] for i in ids or [] if i.startswith(COUNTRY_PREFIX)}
+            return self._plants_of(df, codes) if codes else ids
         if not data or not data.get("points"):
             return no_update
         point = data["points"][0]
-        if isinstance(point.get("customdata"), str):  # a plant
-            return [point["customdata"]]
-        if "location" in point:  # a country: its plants in the current filter
-            ids = df.loc[df["country"].astype(str) == point["location"], KEY].tolist()
-            return ids or no_update
-        return no_update
+        if ctrl[MODE_ID] == SHARE and point["curveNumber"] < len(CODES):  # the filled outline of a country
+            return self._plants_of(df, {CODES[point["curveNumber"]]})
+        custom = point.get("customdata")
+        return [custom] if isinstance(custom, str) and not custom.startswith(COUNTRY_PREFIX) else no_update
 
 
 def make_plant_map(df):
-    return PlantMap("Where the plants are, and each country's renewable share", "plant-map", df)
+    return PlantMap("Plants and renewable share on the map", "plant-map", df)

@@ -1,0 +1,73 @@
+country,country_long,cluster
+ARE,United Arab Emirates,4
+ARG,Argentina,2
+AUT,Austria,2
+AZE,Azerbaijan,4
+BEL,Belgium,3
+BGD,Bangladesh,4
+BGR,Bulgaria,2
+BRA,Brazil,3
+CAN,Canada,3
+CHE,Switzerland,2
+CHN,China,3
+COD,Democratic Republic of the Congo,1
+COL,Colombia,1
+CZE,Czech Republic,2
+DEU,Germany,3
+DNK,Denmark,3
+DZA,Algeria,4
+ECU,Ecuador,1
+EGY,Egypt,4
+ESP,Spain,3
+EST,Estonia,3
+ETH,Ethiopia,1
+FJI,Fiji,1
+FRA,France,2
+GRC,Greece,3
+GTM,Guatemala,1
+HND,Honduras,1
+IDN,Indonesia,4
+IND,India,3
+IRL,Ireland,3
+IRN,Iran,4
+IRQ,Iraq,4
+ISL,Iceland,1
+ISR,Israel,3
+ITA,Italy,3
+JAM,Jamaica,2
+JPN,Japan,3
+KAZ,Kazakhstan,4
+KEN,Kenya,1
+KHM,Cambodia,1
+KOR,South Korea,3
+LAO,Laos,1
+LBY,Libya,4
+LKA,Sri Lanka,1
+MAR,Morocco,3
+MMR,Myanmar,1
+MYS,Malaysia,4
+NLD,Netherlands,3
+NZL,New Zealand,1
+OMN,Oman,4
+PAK,Pakistan,4
+PER,Peru,4
+PHL,Philippines,3
+POL,Poland,3
+PRK,North Korea,2
+PRT,Portugal,3
+ROU,Romania,3
+RUS,Russia,2
+RWA,Rwanda,1
+SAU,Saudi Arabia,4
+SWE,Sweden,2
+THA,Thailand,3
+TUN,Tunisia,4
+TUR,Turkey,3
+TWN,Taiwan,4
+TZA,Tanzania,1
+UKR,Ukraine,2
+USA,United States of America,3
+UZB,Uzbekistan,4
+VEN,Venezuela,3
+VNM,Vietnam,3
+ZAF,South Africa,3

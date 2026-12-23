@@ -9,9 +9,9 @@ body {
 /* Three columns: input panel, views, details (A3 ex. 2a). */
 #app-container {
     display: grid;
-    grid-template-columns: 270px minmax(0, 1fr) 290px;
-    gap: 14px;
-    padding: 12px;
+    grid-template-columns: 236px minmax(0, 1fr) 268px;
+    gap: 10px;
+    padding: 10px;
     min-height: 100vh;
     box-sizing: border-box;
 }
@@ -19,17 +19,29 @@ body {
 #left-column, #right-column {
     background-color: white;
     border-radius: 0.675rem;
-    padding: 14px 16px;
+    padding: 12px 14px;
     align-self: start;
     position: sticky;
-    top: 12px;
+    top: 10px;
+    max-height: calc(100vh - 44px);
+    overflow-y: auto;
 }
 
-/* 2 x 2 grid of view cards. */
+/* Three rows of view cards that fill one screen, so that all linked views are visible at
+   the same time (D27): overview by country, plants, country profiles. */
 #centre-column {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(270px, calc((100vh - 40px) / 3)));
+    gap: 10px;
+}
+
+.card-map, .card-fuel, .card-half {
+    grid-column: span 3;
+}
+
+.card-third {
+    grid-column: span 2;
 }
 
 h5 {
@@ -57,32 +69,36 @@ h5 {
 .graph_card {
     background-color: white;
     border-radius: 0.675rem;
-    padding: 0.6rem 0.8rem;
+    padding: 6px 10px;
     min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
 }
 
 .card-header {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    min-height: 28px;
     border-bottom: 1px solid #ddd;
-    padding-bottom: 6px;
+    padding-bottom: 4px;
 }
 
 .graph_card h6 {
     margin: 0;
     font-size: 14px;
     font-weight: 600;
+    white-space: nowrap;
 }
 
 .card-controls {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    font-size: 13px;
+    gap: 5px;
+    font-size: 12px;
+    white-space: nowrap;
 }
 
 .card-controls label {
@@ -91,24 +107,29 @@ h5 {
 }
 
 .axis-dropdown {
-    width: 190px;
-    font-size: 13px;
+    width: 86px;
+    font-size: 12px;
 }
 
 .small-dropdown {
-    width: 110px;
-    font-size: 13px;
+    width: 118px;
+    font-size: 12px;
 }
 
-/* Two rows of cards fill one screen: no scrolling between linked views. */
+.method-dropdown {
+    width: 190px;
+    font-size: 12px;
+}
+
+/* The graph takes the height that the card's header leaves. */
 .card-graph {
-    height: calc(50vh - 82px);
-    min-height: 240px;
+    flex: 1 1 0;
+    min-height: 0;
 }
 
 .inline-check label, .fuel-checklist label {
     font-weight: normal !important;
-    margin: 0 10px 0 0 !important;
+    margin: 0 6px 0 0 !important;
     display: inline-flex !important;
     align-items: center;
     gap: 4px;
@@ -158,6 +179,12 @@ table.facts td {
     font-size: 12px;
 }
 
+/* Footnote under a slider: below the slider marks, before the next label. */
+.slider-note {
+    font-size: 11px;
+    margin: 2px 0 6px 0;
+}
+
 /* The template capitalises dropdown text; keep data values as written. */
 .Select-placeholder, .Select-value-label, .dash-dropdown, .dash-dropdown * {
     text-transform: none !important;
@@ -167,20 +194,232 @@ table.facts td {
     white-space: nowrap;
 }
 
-/* Map: base map and selection overlay stacked in one box (views/plant_map.py). */
-.map-stack {
+/* Map: the legend is HTML in the corner, so it does not move or scale with the map. */
+.map-box {
     position: relative;
 }
 
-.map-stack > .map-layer {
+.map-graph {
     position: absolute;
     inset: 0;
-    width: 100%;
+}
+
+.map-legend {
+    position: absolute;
+    left: 4px;
+    bottom: 2px;
+    font-size: 11px;
+    color: #444;
+    background-color: rgba(255, 255, 255, 0.8);
+    pointer-events: none;
+}
+
+.map-legend > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+}
+
+.size-dot {
+    display: inline-block;
+    border: 1px solid #555;
+    border-radius: 50%;
+    box-sizing: border-box;
+}
+
+/* Clusters: one button per row of box plots, level with its row. The bottom padding is the
+   figure's bottom margin (axis labels). */
+.cluster-box {
+    display: flex;
+}
+
+.cluster-buttons {
+    display: flex;
+    flex-direction: column;
+    width: 128px;
+    flex: none;
+    gap: 6px;
+    padding: 6px 0 50px 0;
+    box-sizing: border-box;
+}
+
+button.cluster-button {
+    flex: 1 1 0;
+    min-height: 0;
+    height: auto;
+    padding: 0 6px;
+    line-height: 1.25;
+    font-size: 11px;
+    font-weight: normal;
+    letter-spacing: normal;
+    text-transform: none;
+    text-align: left;
+    white-space: normal;
+}
+
+.cluster-button b, .cluster-button span {
+    display: block;
+}
+
+.cluster-graph {
+    flex: 1 1 0;
+    min-width: 0;
     height: 100%;
 }
 
-/* The overlay only draws; brushing, clicks and hover go to the base map below. */
-.map-overlay,
-.map-overlay * {
-    pointer-events: none !important;
+/* Scented sliders: a histogram that stands on the slider's track (views/menu.py). */
+.scent {
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 30px;
+    margin: 0 10px;
+}
+
+.scent-bar {
+    flex: 1 1 0;
+    min-height: 1px;
+    background-color: #607d8b;
+}
+
+.scent-out {
+    background-color: #d5d5d5;
+}
+
+/* Country profiles in the details panel. */
+.profile-scroll {
+    max-height: 52vh;
+    overflow-y: auto;
+}
+
+table.profiles {
+    font-size: 11px;
+}
+
+table.profiles th, table.profiles td {
+    padding: 2px 2px;
+}
+
+table.profiles tr:first-child th {
+    position: sticky;
+    top: 0;
+    background-color: white;
+    font-weight: 600;
+}
+
+/* Compact menus in the card headers. */
+.card-header .dash-dropdown {
+    min-height: 26px;
+    height: 26px;
+    padding: 0 8px;
+    letter-spacing: normal;
+    font-size: 12px;
+    line-height: 24px;
+}
+
+.card-header .dash-dropdown * {
+    margin-top: 0;
+    margin-bottom: 0;
+    padding: 0;
+    letter-spacing: normal;
+}
+
+.card-header .dash-dropdown-grid-container {
+    height: 24px;
+    min-height: 0;
+}
+
+/* The toolbar sits below the plot area: at the top it covers marks, and a brush that
+   starts on it does nothing. */
+.js-plotly-plot .plotly .modebar {
+    top: auto !important;
+    bottom: 0;
+}
+
+.js-plotly-plot .plotly .modebar-container {
+    height: 100%;
+    pointer-events: none;
+}
+
+.js-plotly-plot .plotly .modebar-btn {
+    pointer-events: auto;
+}
+
+/* Progress indicator: a moving line at the top of a graph whose update takes longer than one
+   second. Quicker updates show nothing, so a normal brush does not flicker. */
+.dash-graph {
+    position: relative;
+}
+
+.map-graph.dash-graph {
+    position: absolute;
+}
+
+.dash-graph[data-dash-is-loading="true"]::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 3px;
+    width: 25%;
+    background-color: #607d8b;
+    opacity: 0;
+    animation: waiting-show 0s 1s forwards, waiting-move 1.2s 1s ease-in-out infinite alternate;
+}
+
+@keyframes waiting-show {
+    to { opacity: 1; }
+}
+
+@keyframes waiting-move {
+    to { left: 75%; }
+}
+
+/* Brushed ranges of the parallel coordinates: Plotly's own magenta is our Residual colour. */
+#parallel-coordinates .axis-brush .highlight {
+    stroke: #37474f !important;
+}
+
+/* Country list: one line per country, and enough of them in view to scroll comfortably. */
+.dash-dropdown-content label.dash-dropdown-option {
+    display: flex !important;
+    align-items: center;
+    height: 28px;
+    margin: 0 !important;
+    padding: 0 12px;
+    box-sizing: border-box;
+    font-weight: normal !important;
+}
+
+.dash-dropdown-content .dash-options-list-option-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dash-dropdown-content .dash-options-list-option-wrapper input {
+    margin: 0 8px 0 0 !important;
+}
+
+/* No "Select all" and "Deselect all": an empty country list already means all countries, so
+   neither would change a view. The cross in the closed list clears it. */
+.dash-dropdown-content .dash-dropdown-actions {
+    display: none;
+}
+
+#control-card #keep-selected-countries {
+    margin-top: 6px;
+    height: 28px;
+    line-height: 26px;
+    padding: 0 6px;
+    font-size: 12px;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+#control-card #keep-selected-countries:disabled {
+    color: #999;
+    border-color: #ddd;
+    cursor: default;
 }
