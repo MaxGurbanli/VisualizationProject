@@ -1,69 +1,87 @@
-"""Fuel mix per country: horizontal stacked bars of installed capacity (T1, T3, D16).
+"""Fuel mix per country: horizontal stacked bars of installed capacity (T1.1, T1.3, D16).
 
-Categorical distribution idiom for A3 ex. 2d (fuel group per country). Segments in
-the order Renewable, Fossil, Nuclear, Residual, so the renewable segment sits on
-the common baseline (only the first segment is aligned). Countries sorted by total
-capacity in the current filter, top N shown. Toggle: absolute MW or 100%.
+One bar per country, sorted by total capacity in the current filter, one segment per fuel
+group. Toggle: absolute MW or 100%.
 
-Each fuel group has two traces, stacked next to each other: the selected part of
-the segment (fuel colour, dark outline) and the rest (fuel colour without a
-selection, light grey with one), so a selection shows up as a part of each bar.
-  trace 2*i     selected part of fuel group i
-  trace 2*i+1   rest of fuel group i
+Only the first segment starts on the common baseline and can be compared precisely between
+countries (Munzner p.151). Renewable comes first by default; the "Baseline" menu moves any
+other fuel group there (reconfigure, D37).
+
+All countries are in the chart and VISIBLE_ROWS of them are in view. Scrolling or dragging
+moves along the country axis (explore, D24); the MW axis stays fixed, so bars keep their
+scale. assets/fuelmix_scroll.js turns the mouse wheel into scrolling.
+
+Each fuel group has two traces, stacked next to each other: the selected part of the
+segment (fuel colour, dark outline) and the rest (fuel colour without a selection, light
+grey with one), so a selection shows up as a part of each bar.
+  trace 2*i     selected part of the i-th group in the current stacking order
+  trace 2*i+1   rest of that group
 
 Linking: a click on a segment selects that country's plants of that fuel group
 (within the current filter).
 """
 
 import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 from dash import Patch, dcc, html, no_update
 
 from ..config import CONTEXT_COLOR, FUEL_COLORS, OUTLINE_COLOR, OUTLINE_WIDTH
 from ..data import FUEL_GROUPS, KEY
-from .base import View
+from .base import FONT, TITLE_FONT, View
 
-MODE_ID, TOP_ID = "fuelmix-mode", "fuelmix-top"
+MODE_ID, BASELINE_ID = "fuelmix-mode", "fuelmix-baseline"
+VISIBLE_ROWS = 14
 
 
-def _table(df, selection, top):
-    """Countries shown (largest first), and per (country, group) total and selected MW."""
-    totals = df.groupby("country_long", observed=True)["capacity_mw"].sum().sort_values(ascending=False)
-    countries = list(totals.index[:top])
-    shown = df[df["country_long"].isin(countries)]
-    sel = shown["capacity_mw"].where(View.selected_mask(shown, selection), 0.0)
-    t = (shown.assign(sel_mw=sel)
-         .groupby(["country_long", "fuel_group"], observed=False)
-         .agg(mw=("capacity_mw", "sum"), sel_mw=("sel_mw", "sum")))
-    index = pd.MultiIndex.from_product([countries, FUEL_GROUPS], names=["country_long", "fuel_group"])
-    t = t.reindex(index, fill_value=0.0)
-    return countries, t, totals.reindex(countries), len(totals)
+def _stack_order(baseline):
+    """The fuel groups in stacking order: the chosen one first, the others as always."""
+    return [baseline] + [g for g in FUEL_GROUPS if g != baseline]
+
+
+def _table(df, selection):
+    """Countries (largest first) and two arrays [country, fuel group]: total and selected MW.
+
+    np.bincount on one code per (country, fuel group) replaces a pandas group-by, which
+    was the slowest part of this view.
+    """
+    country, fuel, mw = df["country_long"].cat, df["fuel_code"].to_numpy(), df["capacity_mw"].to_numpy()
+    n = len(country.categories)
+    cell = country.codes.to_numpy().astype(int) * len(FUEL_GROUPS) + fuel
+    size = n * len(FUEL_GROUPS)
+    total = np.bincount(cell, weights=mw, minlength=size).reshape(n, -1)
+    selected = np.bincount(cell, weights=mw * View.selected_mask(df, selection).to_numpy(),
+                           minlength=size).reshape(n, -1)
+    sums = total.sum(axis=1)
+    order = np.argsort(-sums, kind="stable")
+    order = order[sums[order] > 0]
+    return [str(country.categories[i]) for i in order], total[order], selected[order]
 
 
 class FuelMix(View):
     events = ("clickData",)
-    remove_buttons = ("lasso2d", "select2d")  # bars are selected by clicking
-    control_specs = ((MODE_ID, "value", "abs"), (TOP_ID, "value", 15))
+    tools = (("pan2d", "resetScale2d"),)
+    control_specs = ((MODE_ID, "value", "abs"), (BASELINE_ID, "value", FUEL_GROUPS[0]))
+    card_class = "card-fuel"
 
     def make_controls(self):
         return [
             dcc.RadioItems(id=MODE_ID, options=[{"label": "MW", "value": "abs"},
                                                 {"label": "100%", "value": "pct"}],
                            value="abs", inline=True, className="inline-check"),
-            html.Label("Countries", htmlFor=TOP_ID),
-            dcc.Dropdown(id=TOP_ID, options=[{"label": f"top {n}", "value": n} for n in (10, 15, 25, 40)],
-                         value=15, clearable=False, className="small-dropdown"),
+            html.Label("Baseline", htmlFor=BASELINE_ID),
+            dcc.Dropdown(id=BASELINE_ID, options=FUEL_GROUPS, value=FUEL_GROUPS[0], clearable=False,
+                         searchable=False, className="small-dropdown"),
         ]
 
     def build(self, df, ctrl, selection):
-        countries, t, totals, n_countries = _table(df, selection, ctrl[TOP_ID])
+        countries, total, _selected = _table(df, selection)
+        groups = _stack_order(ctrl[BASELINE_ID])
         fig = go.Figure()
-        for group in FUEL_GROUPS:
+        for group in groups:
             for part in ("selected", "rest"):
                 fig.add_trace(go.Bar(
                     y=countries, x=[0] * len(countries), orientation="h", name=group,
-                    legendgroup=group, showlegend=part == "selected",
+                    showlegend=False,
                     marker=dict(color=FUEL_COLORS[group],
                                 line=dict(color="white", width=1)),
                     hovertemplate="%{y}<br>" + group + ": %{customdata[2]:,.0f} MW"
@@ -72,49 +90,51 @@ class FuelMix(View):
                                   + "<extra></extra>",
                 ))
         pct = ctrl[MODE_ID] == "pct"
-        note = (f"{len(countries)} of {n_countries} countries, by total capacity"
-                if n_countries > len(countries) else f"{n_countries} countries")
+        rows = min(VISIBLE_ROWS, max(len(countries), 1))
+        largest = float(total.sum(axis=1).max()) if len(countries) else 1.0
         fig.update_layout(
-            barmode="stack", bargap=0.25, dragmode=False,
-            margin=dict(l=10, r=10, t=10, b=58),
+            font=FONT, barmode="stack", bargap=0.2, dragmode="pan", hovermode="closest",
+            margin=dict(l=10, r=10, t=4, b=46),
             xaxis=dict(title=dict(text=("Share of the country's capacity (%)" if pct
                                         else "Installed capacity (MW)")
-                                  + f"<br><span style='font-size:11px;color:#555'>{note}"
-                                    " · click a segment to select its plants</span>"),
-                       gridcolor="#eee", range=[0, 100] if pct else None, fixedrange=True),
-            yaxis=dict(categoryorder="array", categoryarray=countries, autorange="reversed",
-                       automargin=True, fixedrange=True),
-            legend=dict(orientation="h", y=1.0, yanchor="bottom", x=0, itemclick=False,
-                        itemdoubleclick=False),
+                                  + f"<br><span style='font-size:10px;color:#555'>{len(countries)} countries, "
+                                    "largest first: scroll for more · click a segment to select its plants</span>",
+                                  font=TITLE_FONT),
+                       gridcolor="#eee", range=[0, 100] if pct else [0, 1.03 * largest], fixedrange=True),
+            yaxis=dict(categoryorder="array", categoryarray=countries, range=[rows - 0.5, -0.5],
+                       minallowed=-0.5, maxallowed=len(countries) - 0.5, tickmode="linear", dtick=1,
+                       tickfont=dict(size=10), automargin=True),
+            # Scrolling survives a change of baseline or unit, but starts at the top again
+            # when a filter changes the list of countries.
+            uirevision=f"{len(countries)}-{countries[:3]}",
             plot_bgcolor="white",
         )
-        self._apply(fig, countries, t, totals, pct, selection)
+        self._apply(fig, df, ctrl, selection)
         return fig
 
     def highlight(self, df, ctrl, selection):
-        countries, t, totals, _n = _table(df, selection, ctrl[TOP_ID])
         patch = Patch()
-        self._apply(patch, countries, t, totals, ctrl[MODE_ID] == "pct", selection)
+        self._apply(patch, df, ctrl, selection)
         return patch
 
-    def _apply(self, fig, countries, t, totals, pct, selection):
-        data = fig["data"]
-        scale = (100.0 / totals.to_numpy()) if pct else np.ones(len(countries))
-        scale = np.where(np.isfinite(scale), scale, 0.0)
-        for i, group in enumerate(FUEL_GROUPS):
-            g = t.xs(group, level="fuel_group").reindex(countries)
-            mw, sel = g["mw"].to_numpy(), g["sel_mw"].to_numpy()
-            share = np.nan_to_num(mw * 100.0 / totals.to_numpy())
-            custom = [[c, group, m, s, sm] for c, m, s, sm in zip(countries, mw, share, sel)]
-            # selected part
-            data[2 * i]["x"] = (sel * scale).tolist()
-            data[2 * i]["customdata"] = custom
-            data[2 * i]["marker"]["line"] = dict(color=OUTLINE_COLOR, width=OUTLINE_WIDTH) if selection \
-                else dict(color="white", width=1)
-            # rest
-            data[2 * i + 1]["x"] = ((mw - sel) * scale).tolist()
-            data[2 * i + 1]["customdata"] = custom
-            data[2 * i + 1]["marker"]["color"] = CONTEXT_COLOR if selection else FUEL_COLORS[group]
+    def _apply(self, fig, df, ctrl, selection):
+        countries, total, selected = _table(df, selection)
+        share = 100.0 * total / np.maximum(total.sum(axis=1, keepdims=True), 1e-9)
+        scale = (100.0 / np.maximum(total.sum(axis=1), 1e-9) if ctrl[MODE_ID] == "pct"
+                 else np.ones(len(countries)))
+        for i, group in enumerate(_stack_order(ctrl[BASELINE_ID])):
+            g = FUEL_GROUPS.index(group)
+            mw, sel = total[:, g], selected[:, g]
+            custom = [[c, group, round(m, 1), round(s, 1), round(sm, 1)]
+                      for c, m, s, sm in zip(countries, mw.tolist(), share[:, g].tolist(), sel.tolist())]
+            chosen, rest = fig["data"][2 * i], fig["data"][2 * i + 1]
+            chosen["x"] = (sel * scale).round(3).tolist()
+            chosen["customdata"] = custom
+            chosen["marker"]["line"] = (dict(color=OUTLINE_COLOR, width=OUTLINE_WIDTH) if selection
+                                        else dict(color="white", width=1))
+            rest["x"] = ((mw - sel) * scale).round(3).tolist()
+            rest["customdata"] = custom
+            rest["marker"]["color"] = CONTEXT_COLOR if selection else FUEL_COLORS[group]
 
     def ids_from_event(self, prop, data, df, ctrl):
         if not data or not data.get("points"):

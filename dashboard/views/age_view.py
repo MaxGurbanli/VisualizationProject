@@ -1,8 +1,8 @@
-"""Commissioning-year distribution per fuel group (T4, D17).
+"""Commissioning-year distribution per fuel group (T2.3, T3.2, D17).
 
 Quantitative distribution idiom for A3 ex. 2d. One histogram row per fuel group,
 juxtaposed on a shared x-axis (superimposed fills would occlude each other).
-y = installed capacity (MW) by default, since T4 compares the age profile of each
+y = installed capacity (MW) by default, since T2.3 compares the age profile of each
 fuel's capacity; or number of plants. Each row has its own y scale (Renewable has
 24,794 plants, Nuclear 195), so rows compare shapes, not heights.
 
@@ -29,7 +29,7 @@ from plotly.subplots import make_subplots
 
 from ..config import CONTEXT_COLOR, FUEL_COLORS, OUTLINE_COLOR, OUTLINE_WIDTH
 from ..data import FUEL_GROUPS, KEY
-from .base import View
+from .base import FONT, TITLE_FONT, ZOOM_TOOLS, View
 
 MEASURE_ID = "age-measure"
 BIN = 5
@@ -59,11 +59,11 @@ def _unknown_text(group_df, measure, selected):
         sel_unknown = sel_all[~sel_all["year_known"]]
         if len(sel_all) == 0:
             return ""
-        return f"selected, year unknown: {amount(sel_unknown)} of {amount(sel_all)}"
+        return f"selected: {amount(sel_all)}, year unknown {amount(sel_unknown)}"
     total = _total(group_df, measure)
     if total == 0:
         return ""
-    return f"year unknown: {100 * _total(unknown, measure) / total:.0f}% of {what} ({amount(unknown)})"
+    return f"year unknown: {100 * _total(unknown, measure) / total:.0f}% of {what}"
 
 
 def _binned(sub, measure):
@@ -75,7 +75,8 @@ def _binned(sub, measure):
 class AgeView(View):
     control_specs = ((MEASURE_ID, "value", "mw"),)
     events = ("selectedData", "clickData")
-    remove_buttons = ("lasso2d",)  # only a horizontal box brush makes sense on a year axis
+    card_class = "card-third"
+    tools = (("select2d",), ZOOM_TOOLS)  # only a horizontal box brush makes sense on a year axis
 
     def make_controls(self):
         return [
@@ -100,27 +101,26 @@ class AgeView(View):
                                    + f"%{{y:,.0f}} {unit}<extra></extra>"),
                     marker=dict(color=FUEL_COLORS[group], line=dict(width=0)),
                 ), row=row, col=1)
-            fig.update_yaxes(title=dict(text=group, font=dict(size=11, color=FUEL_COLORS[group])),
-                             row=row, col=1, gridcolor="#eee", rangemode="tozero",
-                             fixedrange=True, nticks=3)
+            fig.update_yaxes(row=row, col=1, gridcolor="#eee", rangemode="tozero",
+                             fixedrange=True, nticks=3, tickfont=dict(size=10))
         fig.update_xaxes(gridcolor="#eee", range=[EDGES[0], EDGES[-1]])
-        fig.update_xaxes(title="Commissioning year", row=len(FUEL_GROUPS), col=1)
+        fig.update_xaxes(title=dict(text="Commissioning year", standoff=4, font=TITLE_FONT), row=len(FUEL_GROUPS), col=1)
         fig.update_layout(
-            barmode="overlay", dragmode="select", selectdirection="h",
-            margin=dict(l=60, r=10, t=22, b=40),
+            font=FONT, barmode="overlay", dragmode="select", selectdirection="h",
+            margin=dict(l=42, r=8, t=18, b=34),
             plot_bgcolor="white",
             annotations=list(fig.layout.annotations) + [dict(
-                text=f"y: {unit} per {BIN}-year bin, own scale per row · "
-                     f"{int((~df['year_known']).sum()):,} plants have no commissioning year",
-                xref="paper", yref="paper", x=0, y=1.0, xanchor="left", yanchor="bottom",
-                showarrow=False, font=dict(size=11, color="#555"))],
+                text=f"{unit} per {BIN}-year bin, own scale per row · "
+                     f"{int((~df['year_known']).sum()):,} plants without a year",
+                xref="paper", yref="paper", x=0, y=1.0, xshift=-36, xanchor="left", yanchor="bottom",
+                showarrow=False, font=dict(size=10, color="#555"))],
             uirevision="age",
         )
         # One label per row, annotations 1..4 (annotation 0 is the note above).
         for row in range(1, len(FUEL_GROUPS) + 1):
             fig.add_annotation(text="", row=row, col=1, xref="x domain", yref="y domain",
                                x=0.01, y=1, xanchor="left", yanchor="top", showarrow=False,
-                               font=dict(size=10, color="#555"), bgcolor="rgba(255,255,255,0.8)")
+                               font=dict(size=10, color="#333"), bgcolor="rgba(255,255,255,0.8)")
         self._apply(fig, df, measure, selection)
         return fig
 
@@ -138,8 +138,12 @@ class AgeView(View):
         shown = _shown(df)
         selected = all_selected.loc[shown.index]
         for i, group in enumerate(FUEL_GROUPS):
-            labels[1 + i]["text"] = _unknown_text(df[df["fuel_group"] == group], measure,
-                                                  all_selected if selection else None)
+            # The row's name is dark text with a colour swatch: coloured text would be hard to
+            # read (green has less than 3:1 contrast on white, D14).
+            note = _unknown_text(df[df["fuel_group"] == group], measure,
+                                 all_selected if selection else None)
+            labels[1 + i]["text"] = (f'<span style="color:{FUEL_COLORS[group]}">■</span> '
+                                     f"<b>{group}</b>  {note}")
             in_group = shown["fuel_group"] == group
             data[2 * i]["y"] = _binned(shown[in_group], measure).tolist()
             data[2 * i]["marker"]["color"] = CONTEXT_COLOR if selection else FUEL_COLORS[group]

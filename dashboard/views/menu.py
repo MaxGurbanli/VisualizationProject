@@ -1,15 +1,33 @@
 """Left column: title, description and the input panel (layout adapted from the course template).
 
 The filters here are the only controls that remove plants from the views (D12);
-everything else highlights.
+everything else highlights. The two range sliders are scented (D38): a small histogram on
+top of each shows how many plants lie where, so the user sees what a range would keep
+before moving the handle. Bars outside the chosen range are light.
 """
 
-from dash import dcc, html
+from dash import Input, Output, dcc, html
 
 from ..config import FUEL_COLORS
-from ..data import FUEL_GROUPS, LOG_CAP_MAX, LOG_CAP_MIN, YEAR_MAX, YEAR_MIN
-from ..filters import CAPACITY_ID, COUNTRY_ID, FUEL_ID, YEAR_ID
+from ..data import (DEFAULT_FILTERS, FUEL_GROUPS, LOG_CAP_MAX, LOG_CAP_MIN, YEAR_MAX, YEAR_MIN,
+                    slider_histogram)
+from ..filters import CAPACITY_ID, COUNTRY_ID, FILTER_STORE_ID, FUEL_ID, YEAR_ID
 from ..selection import RESET_ID
+
+
+YEAR_SCENT_ID, CAPACITY_SCENT_ID = "scent-year", "scent-capacity"
+
+
+def scent(attribute, filters):
+    """Bars above a slider: plain HTML, as they need no axes and redraw at every filter change."""
+    edges, counts = slider_histogram(attribute, filters)
+    lo, hi = (filters or DEFAULT_FILTERS)[attribute]
+    top = max(counts.max(), 1)
+    return [html.Div(className="scent-bar" + ("" if b > lo and a < hi else " scent-out"),
+                     style={"height": f"{100 * n / top:.1f}%"},
+                     title=(f"{a:.0f}-{b:.0f}: {n:,} plants" if attribute == "year_range"
+                            else f"{10 ** a:,.0f}-{10 ** b:,.0f} MW: {n:,} plants"))
+            for a, b, n in zip(edges[:-1], edges[1:], counts)]
 
 
 def generate_description_card(n_plants, n_countries):
@@ -20,9 +38,9 @@ def generate_description_card(n_plants, n_countries):
             html.Div(
                 id="intro",
                 children=(
-                    f"{n_plants:,} plants in {n_countries} countries (WRI Global Power Plant "
-                    "Database 1.3.0). Brush or click in any view to select plants; the same "
-                    "plants are highlighted in every view. The filters below apply to all views."
+                    f"{n_plants:,} plants in {n_countries} countries. Brush or click in any "
+                    "view to highlight the same plants in all views. The filters below "
+                    "remove plants from all views."
                 ),
             ),
         ],
@@ -46,6 +64,7 @@ def generate_control_card(countries, n_unknown_year):
             dcc.Dropdown(id=COUNTRY_ID, options=countries, value=[], multi=True,
                          placeholder="All countries"),
             html.Label("Commissioning year", htmlFor=YEAR_ID),
+            html.Div(scent("year_range", None), id=YEAR_SCENT_ID, className="scent"),
             dcc.RangeSlider(id=YEAR_ID, min=YEAR_MIN, max=YEAR_MAX, step=1,
                             value=[YEAR_MIN, YEAR_MAX],
                             marks={y: str(y) for y in (1900, 1950, 2000, 2020)},
@@ -53,6 +72,7 @@ def generate_control_card(countries, n_unknown_year):
             html.Div(f"Narrowing the range hides the {n_unknown_year:,} plants with no known year.",
                      className="note slider-note"),
             html.Label("Capacity (MW, log scale)", htmlFor=CAPACITY_ID),
+            html.Div(scent("log_capacity_range", None), id=CAPACITY_SCENT_ID, className="scent"),
             dcc.RangeSlider(id=CAPACITY_ID, min=LOG_CAP_MIN, max=LOG_CAP_MAX, step=0.1,
                             value=[LOG_CAP_MIN, LOG_CAP_MAX], marks=log_marks),
             html.Button("Clear selection", id=RESET_ID, n_clicks=0),
@@ -63,4 +83,12 @@ def generate_control_card(countries, n_unknown_year):
 
 def make_menu_layout(df):
     countries = sorted(df["country_long"].astype(str).unique())
-    return [generate_description_card(len(df), len(countries)), generate_control_card(countries, int((~df["year_known"]).sum()))]
+    return [generate_description_card(len(df), len(countries)),
+            generate_control_card(countries, int((~df["year_known"]).sum()))]
+
+
+def register_callbacks(app):
+    @app.callback(Output(YEAR_SCENT_ID, "children"), Output(CAPACITY_SCENT_ID, "children"),
+                  Input(FILTER_STORE_ID, "data"), prevent_initial_call=True)
+    def update_scent(filters):
+        return scent("year_range", filters), scent("log_capacity_range", filters)
